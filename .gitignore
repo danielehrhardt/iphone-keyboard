@@ -32,3 +32,8 @@ Umlaut.xcodeproj/
 Tools/bench/android/out/
 Tools/bench/android/*.taps
 Tools/bench/android/*-glides*
+
+# iPhone helper: touches and generated project
+Tools/bench/iphone/sets/
+Tools/bench/iphone/Typer.xcodeproj/
+Tools/bench/iphone/out/

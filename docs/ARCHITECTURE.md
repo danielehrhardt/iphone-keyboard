@@ -92,6 +92,10 @@ A path that dips into the space bar and comes up again is several words.
 a first part, a joint, and a noun that can end one. The pack keeps the likeliest first part and the
 likeliest ending below every node, which bounds that search like the first one.
 
+The next glide may show that the last one was another word ("Haus wirft in" → "Haus wurde in"). While
+nobody has touched the word, `TextSession` keeps its readings; the decoder reads the new path after each
+of them and takes the pair that fits best.
+
 A finger that rests on the first letter opens the accent bubble. It still starts a glide when it goes
 steeply to another row or far past the bubble's ends; a pick from the bubble moves along its row.
 

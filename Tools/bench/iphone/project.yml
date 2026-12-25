@@ -1,0 +1,49 @@
+name: Typer
+options:
+  bundleIdPrefix: de.codext
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: STSYBH724K
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1,2"
+    GENERATE_INFOPLIST_FILE: YES
+targets:
+  Typer:
+    type: application
+    platform: iOS
+    sources: [Typer]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.codext.typer
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_UIRequiresFullScreen: YES
+  TyperUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: TyperUITests
+      - path: ../../../UmlautUITests/Fingers.swift
+      # The touches (make_ui_taps.py), not in the repository.
+      - path: sets
+        type: folder
+        buildPhase: resources
+        optional: true
+    dependencies:
+      - target: Typer
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.codext.typer.uitests
+        TEST_TARGET_NAME: Typer
+schemes:
+  Typer:
+    build:
+      targets:
+        Typer: all
+        TyperUITests: [test]
+    test:
+      config: Release
+      targets: [TyperUITests]

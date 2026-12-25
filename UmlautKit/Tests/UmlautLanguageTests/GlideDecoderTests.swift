@@ -229,6 +229,33 @@ final class GlideDecoderTests: XCTestCase {
         }
     }
 
+    // MARK: The word before
+
+    /// Reads `next` after a first glide whose readings are "Sie" and "Die", in favour of "Sie".
+    func testWhatFollowsDecidesAboutTheWordBefore() throws {
+        guard let pack = TestSupport.bundledPack(.german) else { throw XCTSkip("no language packs") }
+        let decoder = GlideDecoder(packs: [pack])
+        func index(_ readings: [String], _ next: String, odds: Float = -2) -> Int {
+            let path = GlideTestSupport.syntheticPath(for: next, keyMap: keys)
+            let contexts = readings.enumerated().map { (context: TypingContext($0.element.split(separator: " ").map(String.init)), logProb: $0.offset == 0 ? 0 : odds) }
+            return decoder.glide(path, times: nil, keyMap: keys, after: contexts, limit: 4).index
+        }
+        for verb in ["hat", "ist", "sind", "war", "kann", "haben", "wird"] { XCTAssertEqual(index(["Sie", "Die"], verb), 0, "she \(verb)") }
+        XCTAssertEqual(index(["Haus wirft", "Haus wurde"], "in"), 1)
+        XCTAssertEqual(index(["ich sie", "ich die"], "nicht"), 0)
+        XCTAssertEqual(index(["wir du", "wir die"], "Kinder"), 1)
+    }
+
+    func testAPhraseDecidesOnItsFirstWord() throws {
+        guard let pack = TestSupport.bundledPack(.german) else { throw XCTSkip("no language packs") }
+        let decoder = GlideDecoder(packs: [pack])
+        let path = GestureSimulator(keyMap: keys).gesture(for: ["in", "der", "Stadt"], spaceBar: bar, seed: 3)
+        let contexts = [["Haus", "wirft"], ["Haus", "wurde"]].map { (context: TypingContext($0), logProb: Float($0[1] == "wirft" ? 0 : -1)) }
+        let (index, candidates) = decoder.glide(path.map(\.point), times: path.map(\.time), keyMap: keys, after: contexts, limit: 4, spaceBar: bar)
+        XCTAssertEqual(index, 1)
+        XCTAssertEqual(candidates.first?.text, "in der Stadt")
+    }
+
     // MARK: Other layouts
 
     func testUmlautsWithoutUmlautKeys() throws {

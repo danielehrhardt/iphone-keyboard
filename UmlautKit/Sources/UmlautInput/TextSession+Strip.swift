@@ -16,18 +16,35 @@ extension TextSession {
             finishWord(trigger: " ")
             settle(nil)
         }
+        let joined = needsSpaceBeforeNextWord, openWord = openGlide()
+        if openWord.isEmpty { goOn() }
+        var contexts: [(context: TypingContext, logProb: Float)] = openWord.map { ($0.context, $0.logProb) }
+        if contexts.isEmpty { contexts = [(context(before: (joined ? before + " " : before)[...]), 0)] }
+        let (index, candidates) = engine.glide(path, times: times.count == path.count ? times : nil, after: contexts, limit: 4)
+        guard let best = candidates.first else { goOn(); typeLastKey(of: path); return }
+        if index > 0 {
+            replace(openWord[0].text + " ", with: openWord[index].text + " ")
+            guess = self.contexts(of: openWord[index].text, endingWithSpace: true)
+        }
         goOn()
-        let joined = needsSpaceBeforeNextWord
-        let context = context(before: (joined ? before + " " : before)[...])
-        let candidates = engine.glide(path, times: times.count == path.count ? times : nil, context: context, limit: 4)
-        guard let best = candidates.first else { typeLastKey(of: path); return }
         if joined { insert(" ") }
         let text = options.justinMode ? shifted("Justin") : shifted(best.text)
         insert(text + " ")
         lastCommit = .glide(text: text, alternates: options.justinMode ? [] : candidates.dropFirst().map { shifted($0.text) })
+        lastGlide = candidates.map { (shifted($0.text), log($0.confidence)) }.filter { $0.0 == text || $0.0 != deletedGlide }
+        deletedGlide = nil
         autoSpace = true
-        guess = contexts(of: text, endingWithSpace: true)
+        guess = self.contexts(of: text, endingWithSpace: true)
         shiftConsumed()
+    }
+
+    /// What the glide right before the cursor may have been, as long as nobody has touched the word:
+    /// the next one may show that it was something else.
+    private func openGlide() -> [(text: String, context: TypingContext, logProb: Float)] {
+        guard correctsWords, !options.justinMode, autoSpace, case .glide(let text, _) = lastCommit, lastGlide.count > 1, lastGlide[0].text == text,
+              before.hasSuffix(text + " "), !document.isStuck() else { return [] }
+        let start = before.dropLast(text.count + 1)
+        return lastGlide.map { ($0.text, context(before: (start + $0.text + " ")[...]), $0.logProb) }
     }
 
     /// A new word can't follow the text directly ("Hallo|", "Hallo,|", "„Hallo“|"), unlike after a bracket or slash.
@@ -167,6 +184,7 @@ extension TextSession {
                 delete(text.count + (autoSpace ? 1 : 0))
                 insert(item.text + " ")
                 lastCommit = .glide(text: item.text, alternates: [text] + alternates.filter { $0 != item.text })
+                lastGlide.removeAll()
                 guess = contexts(of: item.text, endingWithSpace: true)
             } else {
                 let text = options.justinMode ? Self.justin(like: typed) : item.text

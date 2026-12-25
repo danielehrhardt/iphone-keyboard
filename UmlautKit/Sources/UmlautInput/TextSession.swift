@@ -60,6 +60,10 @@ public final class TextSession {
 
     let document: DocumentMirror
     var lastCommit: Commit?
+    /// All readings of the last glide, with their log-probabilities.
+    var lastGlide: [(text: String, logProb: Float)] = []
+    /// The glided word backspace just took away: whatever the next glide is, it isn't that.
+    var deletedGlide: String?
     /// The space at the end was added by a glide or a picked word: punctuation may take its place.
     var autoSpace = false
     private var lastKeyWasSpace = false
@@ -183,6 +187,7 @@ public final class TextSession {
     private func followHost() {
         lastKeyWasSpace = false
         guess.removeAll()
+        lastGlide.removeAll()
         switch lastCommit {
         case _ where hasSelection: lastCommit = nil
         case .glide(let text, _) where !before.hasSuffix(text) && !before.hasSuffix(text + " "): lastCommit = nil
@@ -392,6 +397,7 @@ public final class TextSession {
         case .glide(let text, _) where before.hasSuffix(text + (autoSpace ? " " : "")):
             lastDeleted = text + (autoSpace ? " " : "")
             delete(lastDeleted.count)
+            deletedGlide = text
         case .correction(let typed, let corrected, let trigger) where before.hasSuffix(corrected + trigger):
             lastDeleted = ""
             restore(typed, insteadOf: corrected + trigger)

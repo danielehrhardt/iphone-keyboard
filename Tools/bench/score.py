@@ -12,13 +12,14 @@ def errors(a, b):
 
 def words(s): return s.replace(",", " ").replace(".", " ").replace("ß", "ss").split()
 
-total = wrong = wrong_any_case = perfect = lines = 0
-for line in open(sys.argv[1]):
-    want, got = (line.rstrip("\n").split("\t") + [""])[:2]
-    w, g = words(want), words(got)
-    total += len(w); lines += 1
-    e = errors(w, g)
-    wrong += e; perfect += e == 0
-    wrong_any_case += errors([x.lower() for x in w], [x.lower() for x in g])
-print(f"SCORE {sys.argv[1].split('/')[-1]}: words right {1 - wrong_any_case/total:.4f}, with capitals {1 - wrong/total:.4f}, "
-      f"sentences perfect {perfect/lines:.3f}, words {total}")
+if __name__ == "__main__":
+    total = wrong = wrong_any_case = perfect = lines = 0
+    for line in open(sys.argv[1]):
+        want, got = (line.rstrip("\n").split("\t") + [""])[:2]
+        w, g = words(want), words(got)
+        total += len(w); lines += 1
+        e = errors(w, g)
+        wrong += e; perfect += e == 0
+        wrong_any_case += errors([x.lower() for x in w], [x.lower() for x in g])
+    print(f"SCORE {sys.argv[1].split('/')[-1]}: words right {1 - wrong_any_case/total:.4f}, with capitals {1 - wrong/total:.4f}, "
+          f"sentences perfect {perfect/lines:.3f}, words {total}")

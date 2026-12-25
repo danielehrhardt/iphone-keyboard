@@ -45,6 +45,16 @@ extension LanguagePack {
         return isFirst || logProb(common) > logProb(id) + 3 ? common : id
     }
 
+    /// "Sie" at the start of a sentence is she or a polite you: what follows tells, so both count.
+    func otherCasing(in context: TypingContext) -> TapDecoder.Alternative? {
+        guard context.words.count == 1, let word = context.words.first, word.first?.isUppercase == true else { return nil }
+        let casings = casings(of: word), start = self.context()
+        guard casings.count > 1 else { return nil }
+        let first = exp(logProb(casings[0], in: start)), second = exp(logProb(casings[1], in: start))
+        let share = second / (first + second)
+        return share > 0.03 ? TapDecoder.Alternative(context: self.context(previous: casings[1]), share: share) : nil
+    }
+
     /// log P(word | context), Katz-style backoff from trigram to bigram to unigram.
     @inline(__always) func logProb(_ id: Int32, in c: ModelContext) -> Float {
         if let i = Self.find(UInt32(id), in: trigram, c.trigrams) {

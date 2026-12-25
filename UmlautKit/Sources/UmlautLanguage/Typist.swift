@@ -163,7 +163,7 @@ public final class Typist: TypingEngine {
         for (i, weight) in languageWeights.enumerated() { decoder.sources[i].weight = weight }
         let known = personal.followers(of: normalized(context))
         let followers = hasCurrentWords ? known.compactMap { f in personalID(f.index).map { (id: $0, probability: f.probability) } } : []
-        decoder.begin(contexts: packs.map { $0.context(after: context) }, alternatives: packs.map { alternative(context, in: $0) }, followers: followers)
+        decoder.begin(contexts: packs.map { $0.context(after: context) }, alternatives: packs.map { $0.otherCasing(in: context) }, followers: followers)
     }
 
     // MARK: Two words that are one
@@ -266,16 +266,6 @@ public final class Typist: TypingEngine {
         joinDecoder.collectWords(into: &words)
         joinDecoder.collectCompletions(into: &completions)
         return (options(words.results), options(completions.results))
-    }
-
-    /// "Sie" at the start of a sentence is she or a polite you: what follows tells, so both count.
-    private func alternative(_ context: TypingContext, in pack: LanguagePack) -> TapDecoder.Alternative? {
-        guard context.words.count == 1, let word = context.words.first, word.first?.isUppercase == true else { return nil }
-        let casings = pack.casings(of: word), start = pack.context()
-        guard casings.count > 1 else { return nil }
-        let first = exp(pack.logProb(casings[0], in: start)), second = exp(pack.logProb(casings[1], in: start))
-        let share = second / (first + second)
-        return share > 0.03 ? TapDecoder.Alternative(context: pack.context(previous: casings[1]), share: share) : nil
     }
 
     // MARK: Readings
@@ -587,10 +577,14 @@ public final class Typist: TypingEngine {
     }
 
     public func glide(_ path: [CGPoint], times: [TimeInterval]?, context: TypingContext, limit: Int) -> [Candidate] {
-        guard let keyMap, limit > 0 else { return [] }
+        glide(path, times: times, after: [(context, 0)], limit: limit).candidates
+    }
+
+    public func glide(_ path: [CGPoint], times: [TimeInterval]?, after contexts: [(context: TypingContext, logProb: Float)], limit: Int) -> (index: Int, candidates: [Candidate]) {
+        guard let keyMap, limit > 0 else { return (0, []) }
         if followPersonalWords() { restart() }
         glideKnowledge.setWeights(languageWeights)
-        return glideDecoder.glide(path, times: times, keyMap: keyMap, context: context, limit: limit, spaceBar: keyMap.spaceBar)
+        return glideDecoder.glide(path, times: times, keyMap: keyMap, after: contexts, limit: limit, spaceBar: keyMap.spaceBar)
     }
 
     // MARK: Learning

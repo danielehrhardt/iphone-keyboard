@@ -604,6 +604,61 @@ final class TextSessionTests: XCTestCase {
         XCTAssertEqual(session.state.shift, .on)
     }
 
+    func testTheNextGlideMayShowThatTheLastOneWasAnotherWord() {
+        glide("das", "dass")
+        glide("Haus")
+        glide("würfe", "wurde")
+        engine.secondThoughts = [1]
+        glide("gebaut")
+        XCTAssertEqual(document.text, "Das Haus wurde gebaut ")
+        XCTAssertEqual(engine.choices, [[""], ["Das", "Dass"], ["Haus"], ["würfe", "wurde"]])
+        press("backspace")
+        XCTAssertEqual(document.text, "Das Haus wurde ")
+        type("x")
+        XCTAssertEqual(engine.committed, ["Das", "Haus", "wurde"], "only what stayed was used")
+    }
+
+    func testTheSameWordElsewhereIsNotTheLastGlide() {
+        document.set("dass die Kinder und ")
+        session.hostTextChanged()
+        glide("die", "dir")
+        document.set("dass die Kinder und die ", cursor: 9)
+        session.hostTextChanged()
+        engine.secondThoughts = [1]
+        glide("das")
+        XCTAssertEqual(document.text, "dass die das Kinder und die ")
+    }
+
+    func testAGlideTakenBackIsNoSecondThought() {
+        glide("dem", "den")
+        press("backspace")
+        glide("den", "dem", "denn")
+        engine.secondThoughts = [1]
+        glide("Hund")
+        XCTAssertEqual(engine.choices.last, ["Den", "Denn"])
+        XCTAssertEqual(document.text, "Denn Hund ")
+    }
+
+    func testAGlideTheUserHasSeenToStaysAsItIs() {
+        func next() { engine.secondThoughts = [1]; glide("dort"); engine.secondThoughts.removeAll() }
+        glide("die", "sie")
+        session.pick(StripItem("Sie", .alternate))
+        next()
+        XCTAssertEqual(document.text, "Sie dort ", "picked")
+        document.set("")
+        session.hostTextChanged()
+        glide("die", "sie")
+        type(",")
+        next()
+        XCTAssertEqual(document.text, "die, dort ", "a comma behind it")
+        document.set("")
+        session.hostTextChanged()
+        session.options.correctsWords = false
+        glide("die", "sie")
+        next()
+        XCTAssertEqual(document.text, "die dort ", "nothing is corrected")
+    }
+
     func testAGlideAfterATypedWordFinishesIt() {
         engine.corrections["Hakko"] = "Hallo"
         type("hakko")
