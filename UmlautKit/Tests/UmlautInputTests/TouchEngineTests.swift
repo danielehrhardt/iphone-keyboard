@@ -285,6 +285,65 @@ final class TouchEngineTests: XCTestCase {
         XCTAssertEqual(rig.log, ["alt:3"])
     }
 
+    /// Resting on the first letter while thinking about the word.
+    func testAGlideMayStartWithARest() {
+        for (first, path) in [("a", ["u", "c", "h"]), ("i", ["n"]), ("p", ["a", "s", "s"])] {
+            let rig = TouchRig()
+            let f = rig.press(first)
+            rig.wait(0.6)
+            XCTAssertNotNil(rig.bubble)
+            rig.glide(f, over: path)
+            rig.lift(f)
+            XCTAssertEqual(rig.log.last?.hasPrefix("glide"), true, "\(path): \(rig.log)")
+            XCTAssertNil(rig.bubble)
+            guard case .glide(let points, _)? = rig.events.last else { return XCTFail("no glide") }
+            XCTAssertEqual(points.first, rig.center(first), "it starts where the finger landed")
+        }
+    }
+
+    func testLookingThroughABubbleIsNoGlide() {
+        let rig = TouchRig()
+        let f = rig.press("a")
+        rig.wait(0.5)
+        let cell = rig.bubble!.cellWidth
+        for step in [1, 1, 1, 1, -1, -1, -1, 1, 1, 1, -1, -1, -1] as [CGFloat] { rig.move(f, by: step * cell); rig.wait(0.1) }
+        XCTAssertEqual(rig.bubble?.selected, 1)
+        rig.lift(f)
+        XCTAssertEqual(rig.log.last?.hasPrefix("alt:"), true, "\(rig.log)")
+    }
+
+    /// Thumbs sink or rise on their way to an option, go too far, and come back.
+    func testAPickFromABubbleIsNoGlide() {
+        for size in [CGSize(width: 375, height: 216), CGSize(width: 390, height: 216), CGSize(width: 844, height: 149), CGSize(width: 1024, height: 352)] {
+            for id in ["e", "a", "o", "u", "s", "c", "n"] {
+                for sink in [-20, -10, 0, 10, 20] as [CGFloat] {
+                    for part in [0, 0.5, 1] {
+                        for (tooFar, pause) in [(0, 0), (1, 0), (2, 0.1), (2, 0.3)] as [(CGFloat, TimeInterval)] {
+                            let rig = TouchRig(size: size)
+                            let f = rig.press(id), start = f.point
+                            rig.wait(0.5)
+                            guard let bubble = rig.bubble, let first = bubble.selected else { return XCTFail("no bubble over \(id)") }
+                            let last = first == 0 ? bubble.options.count - 1 : 0, target = first + Int(Double(last - first) * part)
+                            func go(to x: CGFloat) {
+                                let from = f.point.x - start.x
+                                for i in 1...20 {
+                                    let x = min(max(start.x + from + (x - from) * CGFloat(i) / 20, 0), size.width)
+                                    rig.move(f, to: CGPoint(x: x, y: start.y + abs(x - start.x) * tan(sink * .pi / 180)), after: 0.01)
+                                }
+                            }
+                            let way = CGFloat(target - first) * bubble.cellWidth
+                            go(to: way + tooFar * bubble.cellWidth * (last > first ? 1 : -1))
+                            rig.wait(pause)
+                            go(to: way)
+                            rig.lift(f)
+                            XCTAssertEqual(rig.log.last?.hasPrefix("alt:"), true, "\(size.width) \(id), \(sink)°, \(tooFar) too far: \(rig.log)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     func testAlternatesFollowTheFinger() {
         let rig = TouchRig()
         let f = rig.press("w")
@@ -330,15 +389,19 @@ final class TouchEngineTests: XCTestCase {
     func testEveryOptionIsWithinReachOfTheFinger() {
         for width: CGFloat in [320, 375, 390, 440] {
             for id in ["e", "u", "i", "o", "ü", "a", "s", "."] {
-                let rig = TouchRig(width: width)
-                let f = rig.press(id)
-                rig.wait(0.5)
-                var seen: Set<Int> = []
-                for x in stride(from: CGFloat(10), through: width - 10, by: 4) {
-                    rig.move(f, to: CGPoint(x: x, y: f.point.y))
-                    seen.insert(rig.bubble!.selected!)
+                var seen: Set<Int> = [], count = 0
+                for step in [-4, 4] as [CGFloat] {
+                    let rig = TouchRig(width: width)
+                    let f = rig.press(id)
+                    rig.wait(0.5)
+                    count = rig.bubble!.options.count
+                    // Past the end of the row it becomes a glide.
+                    while let bubble = rig.bubble, (10...(width - 10)).contains(f.point.x) {
+                        seen.insert(bubble.selected!)
+                        rig.move(f, by: step)
+                    }
                 }
-                XCTAssertEqual(seen.count, rig.bubble!.options.count, "\(id) at \(width) pt")
+                XCTAssertEqual(seen.count, count, "\(id) at \(width) pt")
             }
         }
     }

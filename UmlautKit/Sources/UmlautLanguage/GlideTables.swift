@@ -35,6 +35,11 @@ final class GlideTables {
     let keyCount: Int
     /// Letter code → row in the tables, −1 for keys the path doesn't reach.
     let rowOfCode: [Int8]
+    /// ä, ö and ü → row of a, o and u, −1 where they share a key anyway.
+    let rowOfBase: [Int8]
+    /// The codes that have one.
+    let umlautsOnBase: UInt32
+    private let codeOfRow: [UInt8]
     private(set) var codeMask: UInt32 = 0
     private(set) var startMask: UInt32 = 0
     private(set) var endMask: UInt32 = 0
@@ -97,6 +102,13 @@ final class GlideTables {
         for (row, c) in codes.enumerated() { rows[c] = Int8(row) }
         guard !codes.isEmpty else { return nil }
         maskFrom = [UInt32](repeating: 0, count: n)
+        let bases = allCenters.indices.map { c -> Int8 in
+            guard c >= KeyAlphabet.baseCount, let base = Self.bases[UInt8(c)].map(Int.init), allCenters[base] != allCenters[c] else { return -1 }
+            return rows[base]
+        }
+        rowOfBase = bases
+        umlautsOnBase = bases.indices.reduce(0) { $0 | (bases[$1] >= 0 ? 1 << UInt32($1) : 0) }
+        codeOfRow = codes.map(UInt8.init)
         rowOfCode = rows; keyCount = codes.count; self.centers = centers
         nearFrom = close.map(\.from); nearTo = close.map(\.to)
         let k = keyCount
@@ -158,6 +170,15 @@ final class GlideTables {
     }
 
     deinit { memory.deallocate() }
+
+    private static let bases = Dictionary(uniqueKeysWithValues: (0..<UInt8(KeyAlphabet.count)).compactMap { c in KeyAlphabet.baseCode(for: c).map { (c, $0) } })
+
+    @inline(__always) func row(of code: UInt8, _ onBaseKeys: Bool) -> Int8 {
+        onBaseKeys && rowOfBase[Int(code)] >= 0 ? rowOfBase[Int(code)] : rowOfCode[Int(code)]
+    }
+
+    /// A key's bit in the masks.
+    @inline(__always) func bitOfRow(_ row: Int8) -> UInt32 { 1 << UInt32(codeOfRow[Int(row)]) }
 
     /// Costs of the path up to each sample as part of a run from key `a` to key `b`.
     @inline(__always)

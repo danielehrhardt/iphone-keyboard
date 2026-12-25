@@ -84,7 +84,16 @@ reaches further than a quarter of a key width beyond its own area.
 
 `GlideDecoder` searches the trie of every language for the best way to give each letter a place on the
 path. A bound on what the rest of the path costs at best cuts off nearly all of it, so there is no list
-of candidates to begin with. A path that dips into the space bar and comes up again is several words.
+of candidates to begin with. The bar a word has to pass starts high and comes down until something
+does, so most glides are decided after a few hundred steps and only a scribble uses up its budget.
+A path that dips into the space bar and comes up again is several words.
+
+ä, ö and ü may be glided over a, o and u, at a price. German compounds nobody listed are searched last:
+a first part, a joint, and a noun that can end one. The pack keeps the likeliest first part and the
+likeliest ending below every node, which bounds that search like the first one.
+
+A finger that rests on the first letter opens the accent bubble. It still starts a glide when it goes
+steeply to another row or far past the bubble's ends; a pick from the bubble moves along its row.
 
 ## Editing text
 

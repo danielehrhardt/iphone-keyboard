@@ -19,8 +19,8 @@ import UmlautLayout
 /// there, v1's lists otherwise. Only every second sentence counts here; the others are for tuning.
 ///
 ///                 text            text sloppy     spaces          spaces sloppy
-///     de          0.979 / 0.999   0.946 / 0.993   0.895 / 0.965   0.750 / 0.870
-///     en          0.978 / 0.997   0.950 / 0.988   0.903 / 0.957   0.742 / 0.812
+///     de          0.980 / 0.999   0.953 / 0.993   0.902 / 0.967   0.763 / 0.870
+///     en          0.975 / 0.997   0.948 / 0.990   0.888 / 0.958   0.742 / 0.805
 ///
 /// Simulated fingers are tidier than real ones, so the weights were tuned 70:30 on glides of real
 /// people and simulated text: the public dataset of swipe.futo.org (MIT licence, not part of this

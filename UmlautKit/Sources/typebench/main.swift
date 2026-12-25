@@ -6,6 +6,7 @@ import UmlautLayout
 
 // Replays simulated touches (Tools/bench/make_taps.py) through the real path: hit test, text
 // session, decoder. Usage: typebench <taps.tsv> <results.tsv> <pack.umlp> [more packs]
+// A file that ends in "glides" holds glided sentences instead (Glides.swift).
 final class Page: TextDocument {
     var text = ""
     var textBefore: String { text }
@@ -14,6 +15,16 @@ final class Page: TextDocument {
     func insert(_ s: String) { text += s }
     func deleteBackward() { if !text.isEmpty { text.removeLast() } }
     func moveCursor(by offset: Int) {}
+}
+
+@MainActor
+func makeSession(_ page: Page, _ geometry: KeyboardGeometry, _ typist: Typist) -> TextSession {
+    let session = TextSession(document: page)
+    session.options.learnsWords = false
+    session.geometry = geometry
+    session.engine = typist
+    session.begin()
+    return session
 }
 
 func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
@@ -28,15 +39,17 @@ let ready = now() - start
 let options = LayoutOptions(showsEmojiKey: true, showsCommaKey: true, emojiOnCommaKey: true)
 let geometry = KeyboardGeometry(layout: GermanLayouts.letters(options: options), size: CGSize(width: 390, height: 216))
 var output = "", times: [Double] = []
+let lines = try String(contentsOfFile: arguments[1], encoding: .utf8).split(separator: "\n")
 
-for line in try String(contentsOfFile: arguments[1], encoding: .utf8).split(separator: "\n") {
+if arguments[1].hasSuffix("glides") {
+    try playGlides(lines, on: geometry, with: typist).write(toFile: arguments[2], atomically: true, encoding: .utf8)
+    exit(0)
+}
+
+for line in lines {
     let fields = line.split(separator: "\t")
     let page = Page()
-    let session = TextSession(document: page)
-    session.options.learnsWords = false
-    session.geometry = geometry
-    session.engine = typist
-    session.begin()
+    let session = makeSession(page, geometry, typist)
     for touch in fields[1].split(separator: " ") {
         let parts = touch.split(separator: ",", maxSplits: 2)
         let began = now()

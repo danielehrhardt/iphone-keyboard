@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="de.codext.typer">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34"/>
+  <application android:label="Typer" android:debuggable="true">
+    <activity android:name=".Field" android:exported="true" android:windowSoftInputMode="stateAlwaysVisible|adjustResize">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+    </activity>
+  </application>
+  <instrumentation android:name=".Typer" android:targetPackage="de.codext.typer"/>
+</manifest>

@@ -27,3 +27,8 @@ Umlaut.xcodeproj/
 
 # macOS
 .DS_Store
+
+# Android helper for the keyboard comparison
+Tools/bench/android/out/
+Tools/bench/android/*.taps
+Tools/bench/android/*-glides*

@@ -145,8 +145,7 @@ final class GlideDecoderTests: XCTestCase {
     /// A language that has nothing for a path searches long; that must not cost the other one its turn.
     func testALanguageWithoutTheWordLeavesTheOtherItsTurn() {
         var parameters = GlideDecoder.Parameters()
-        parameters.maxNodes = 30
-        parameters.glance = 15
+        parameters.maxNodes = 150
         for packs in [[Self.german, Self.english], [Self.english, Self.german]] {
             let decoder = GlideDecoder(packs: packs, parameters: parameters)
             for w in ["morning", "thanks", "natürlich", "Wochenende"] {
@@ -183,6 +182,50 @@ final class GlideDecoderTests: XCTestCase {
         }
         for w in ["hallo", "danke", "Schule", "schön"] {
             XCTAssertEqual(personal.glide(GlideTestSupport.syntheticPath(for: w, keyMap: keys), times: nil, keyMap: keys, context: midSentence, limit: 3).first?.text, w)
+        }
+    }
+
+    // MARK: German
+
+    func testUmlautsGlidedOverTheirBaseLetters() {
+        for (w, keys) in [("schön", "schon"), ("natürlich", "naturlich"), ("über", "uber"), ("öfter", "ofter"), ("können", "konnen"), ("Übung", "Ubung")] {
+            XCTAssertEqual(top(keys).first, w, "\(top(keys))")
+            XCTAssertEqual(top(w).first, w, "its own key still works")
+        }
+        XCTAssertEqual(top("hab").first, "hab", "a word without umlauts stays one")
+    }
+
+    /// Words the likeliest successors come from are looked up one by one, not in the trie.
+    func testAnExpectedWordMayBeGlidedOverBaseLettersToo() {
+        XCTAssertEqual(top("mude", after: ["ich", "bin"]).first, "müde")
+    }
+
+    func testCompoundsNobodyListed() throws {
+        let nouns = ["Zeit", "Haus", "Tür", "Platz", "Handlung", "Rohr", "Pfanne"]
+        let pack = try TestSupport.pack(.german, sentences: ["das ist gut"], extra: Dictionary(uniqueKeysWithValues: (nouns + ["heute", "platzen", "handeln", "ich"]).map { ($0, 10) }),
+                                        flags: Dictionary(uniqueKeysWithValues: nouns.map { ($0, [WordFlags.noun, .compoundHead]) }), modifiers: ["arbeits", "haus", "park", "wasser", "reis", "reis", "reiß"])
+        let decoder = GlideDecoder(packs: [pack])
+        for w in ["Arbeitszeit", "Haustür", "Parkplatz", "Arbeitshandlung", "Parkhaustür", "Wasserrohr", "Reispfanne"] {
+            let path = GlideTestSupport.syntheticPath(for: w, keyMap: keys)
+            XCTAssertEqual(decoder.glide(path, times: nil, keyMap: keys, context: midSentence, limit: 4).first?.text, w)
+        }
+        // Found as soon as the bar is below its score, and once even if more than one walk comes by.
+        let path = GlideTestSupport.syntheticPath(for: "Arbeitsplatz", keyMap: keys), scale = 1 / keys.keyWidth
+        func inKeys(_ points: [CGPoint]) -> [FPoint] { points.map { FPoint(Float($0.x * scale), Float($0.y * scale)) } }
+        for gap in stride(from: Float(4), through: 20, by: 1) {
+            var parameters = GlideDecoder.Parameters()
+            parameters.firstGap = gap
+            let tables = try XCTUnwrap(GlideTables(points: inKeys(path), reached: nil, keys: inKeys(keys.centers), entersFromSpace: false, leavesToSpace: false, parameters: parameters))
+            var search = GlideSearch(tables, keep: 8, minKeys: 2, parameters: parameters)
+            search.run([pack], [GlideContext(pack, midSentence, weight: 0)], personal: [], compounds: true, nodes: 30_000)
+            XCTAssertEqual(search.hits.map { search.text($0, in: pack) }, ["Arbeitsplatz"], "first gap \(gap)")
+            XCTAssertGreaterThan(search.floor, search.hits[0].score - parameters.window - parameters.gapStep, "first gap \(gap)")
+        }
+
+        let glides = ["Arbeitsheute", "Arbeitsplatzen"].map { GlideTestSupport.syntheticPath(for: $0, keyMap: keys) }
+        for path in glides {
+            let found = decoder.glide(path, times: nil, keyMap: keys, context: midSentence, limit: 4).map(\.text)
+            XCTAssertFalse(found.contains("Arbeitsheute") || found.contains("Arbeitsplatzen"), "only nouns that may end one: \(found)")
         }
     }
 

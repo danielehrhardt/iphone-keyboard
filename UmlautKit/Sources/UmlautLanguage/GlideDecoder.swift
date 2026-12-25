@@ -69,13 +69,25 @@ public final class GlideDecoder: Sendable {
         var scale: Float = 4.47
         var scalePerLength: Float = 0.676
 
+        /// ä, ö or ü glided over a, o or u.
+        var baseKey: Float = 2.6
+        /// Two parts make a new compound.
+        var compoundJoint: Float = 3
+
         /// Words that are never suggested win only without competition.
         var unsuggestedPenalty: Float = 8
         /// Candidates this much worse than the best one don't matter.
         var window: Float = 7
-        /// Steps per pack, which only a pathological gesture needs, and for the first look at each.
-        var maxNodes = 8_000
-        var glance = 300
+        /// Steps per word, which only a scribble needs; fewer in a phrase, where every word is
+        /// tried after several others.
+        var maxNodes = 60_000
+        var maxNodesInPhrase = 6_000
+        var lastResort = 500
+        /// How far below a perfect glide of the likeliest word the search looks at first, how much
+        /// further each time, and where it stops being choosy.
+        var firstGap: Float = 20
+        var gapStep: Float = 10
+        var lastGap: Float = 200
 
         /// How deep the finger dips into the space bar, as a share of its height: less is never
         /// a space, more always is one, in between both readings compete.
@@ -172,7 +184,7 @@ public final class GlideDecoder: Sendable {
             var next: [Reading] = []
             for reading in readings.prefix(i == 1 ? 1 : parameters.beam) {
                 let context = i == 1 ? request.context : TypingContext(request.context.words + reading.words)
-                for word in words(tables, context, request, minKeys: cuts.isEmpty ? 2 : 1) {
+                for word in words(tables, context, request, isAlone: cuts.isEmpty) {
                     next.append(Reading(words: reading.words + word.words, score: reading.score + word.score,
                                         learned: reading.learned || word.learned, unsuggested: reading.unsuggested || word.unsuggested))
                 }
@@ -183,21 +195,17 @@ public final class GlideDecoder: Sendable {
     }
 
     /// Best words for one word's path, best first; casings of the same spelling are one word.
-    private func words(_ tables: GlideTables, _ context: TypingContext, _ request: Request, minKeys: Int) -> [Reading] {
-        var search = GlideSearch(tables, keep: request.limit + 4, minKeys: minKeys, parameters: parameters)
+    private func words(_ tables: GlideTables, _ context: TypingContext, _ request: Request, isAlone: Bool) -> [Reading] {
+        var search = GlideSearch(tables, keep: request.limit + 4, minKeys: isAlone ? 2 : 1, parameters: parameters)
         let contexts = packs.indices.map { GlideContext(packs[$0], context, weight: request.weights[$0]) }
-        // In a language the word isn't from nothing fits, and nothing cuts the search short. A
-        // glance at each pack finds the one that does; what it has to offer then limits all others.
-        if packs.count > 1 { for i in packs.indices { search.walk(packs[i], contexts[i], source: Int32(i), nodes: parameters.glance) } }
-        let likeliest = search.hits.first.map { Int($0.source) } ?? 0
-        for i in [likeliest] + packs.indices.filter({ $0 != likeliest }) { search.walk(packs[i], contexts[i], source: Int32(i), nodes: parameters.maxNodes) }
-        for i in packs.indices { search.followers(packs[i], contexts[i], source: Int32(i)) }
-        search.personal(request.personal)
+        search.run(packs, contexts, personal: request.personal, compounds: isAlone, nodes: isAlone ? parameters.maxNodes : parameters.maxNodesInPhrase)
 
         var out: [Reading] = [], spellings: [String] = []
         for h in search.hits {
             let learned = h.source < 0
-            let text = learned ? request.personal[Int(h.id)].text : packs[Int(h.source)].word(h.id), spelling = text.lowercased()
+            let text = learned ? request.personal[Int(h.id)].text : search.text(h, in: packs[Int(h.source)]), spelling = text.lowercased()
+            // The pack knows better what a word it lists is worth, and whether to offer it.
+            if h.part >= 0, !packs[Int(h.source)].casings(of: text).isEmpty { continue }
             if let i = spellings.firstIndex(of: spelling) {
                 out[i].score += log1p(exp(h.score - out[i].score))
             } else {
