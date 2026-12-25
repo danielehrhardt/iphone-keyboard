@@ -1,0 +1,8 @@
+# Suffixes and fragments that are also (rare) nouns; never the last part of a compound.
+schaft schaften heit heiten keit keiten tum ling linge nis ster ste sten ion ier ieren ung ungen chen lein lei ner
+ern ers ere erin erinnen inn innen ist isten ismus ium ien tion tionen tät täten ant anten ent enten ette etten ine inen
+ich sie ihr sein seine seinen das der die den dem ein eine eins aus auf
+ten tel teln ter teer tern ber gen ger gern ser sen sel selm rer rin rinnen ken ker
+elle ellen ale alen are aren ate aten ade aden ane anen ase asen
+los lose loser
+ab an bei mit nach vor zu

@@ -3,36 +3,39 @@ options:
   bundleIdPrefix: de.codext
   deploymentTarget:
     iOS: "17.0"
-  xcodeVersion: "27.2"
+  xcodeVersion: "27.3"
   createIntermediateGroups: true
   generateEmptyDirectories: true
 settings:
   base:
-    SWIFT_VERSION: "5.0"
+    SWIFT_VERSION: "6.0"
     DEVELOPMENT_TEAM: STSYBH724K
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.2.0"
-    CURRENT_PROJECT_VERSION: "5"
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "6"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     TARGETED_DEVICE_FAMILY: "1,2"
-    SWIFT_STRICT_CONCURRENCY: minimal
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
 packages:
-  KeyboardCore:
-    path: KeyboardCore
+  UmlautKit:
+    path: UmlautKit
 targets:
   Umlaut:
     type: application
     platform: iOS
     sources:
+      # The language packs ship once, in the app; the extension reads them from there.
       - path: Umlaut
-        excludes: ["Info.plist"]
-      # The keyboard UI is compiled into the app as well for the in-app demo keyboard.
+        excludes: ["Info.plist", "Umlaut.entitlements"]
+      # Shown in the settings, under "Quellen und Lizenzen".
+      - path: NOTICES
+        buildPhase: resources
+      # The keyboard is compiled into the app as well, to type with it before it is enabled.
       - path: UmlautKeyboard
-        excludes: ["Info.plist", "KeyboardViewController.swift", "UmlautKeyboard.entitlements"]
+        excludes: ["Info.plist", "PrivacyInfo.xcprivacy", "KeyboardViewController.swift", "Text/ProxyDocument.swift", "UmlautKeyboard.entitlements"]
     dependencies:
-      - package: KeyboardCore
+      - package: UmlautKit
       - target: UmlautKeyboard
         embed: true
     settings:
@@ -48,9 +51,9 @@ targets:
     platform: iOS
     sources:
       - path: UmlautKeyboard
-        excludes: ["Info.plist", "InApp/**"]
+        excludes: ["Info.plist", "InApp/**", "UmlautKeyboard.entitlements"]
     dependencies:
-      - package: KeyboardCore
+      - package: UmlautKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.codext.umlaut.keyboard
@@ -64,7 +67,7 @@ targets:
     sources: [UmlautKeyboardTests]
     dependencies:
       - target: Umlaut
-      - package: KeyboardCore
+      - package: UmlautKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.codext.umlaut.tests
@@ -77,7 +80,6 @@ targets:
     sources: [UmlautUITests]
     dependencies:
       - target: Umlaut
-      - package: KeyboardCore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.codext.umlaut.uitests
@@ -97,7 +99,6 @@ schemes:
       targets:
         - UmlautKeyboardTests
         - UmlautUITests
-        - package: KeyboardCore/KeyboardCoreTests
   UmlautKeyboard:
     build:
       targets:

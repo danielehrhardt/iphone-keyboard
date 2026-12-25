@@ -1,6 +1,9 @@
-import Foundation
+import UIKit
 
 enum Device {
+    /// iPads have no haptics and show no enlarged letters above their keys.
+    @MainActor static var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+
     /// iPhone Duo, Apple's foldable (inner display 669 x 951 pt).
     static let isFoldable: Bool = foldableModels.contains(modelIdentifier)
 

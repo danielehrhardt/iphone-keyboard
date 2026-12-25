@@ -1,99 +1,109 @@
 import XCTest
 
-/// Captures App Store screenshots on whatever device the test runs on. Everything is driven through
-/// accessibility identifiers and element frames, so no layout maths has to be kept in sync here.
+/// The pictures behind the ones in the App Store, with the real extension. Go to $SHOT_DIR or
+/// /tmp/umlaut-store. The glide is repeated, so that `xcrun simctl io … screenshot` can catch its trail.
+@MainActor
 final class AppStoreShotsUITests: XCTestCase {
-    let app = XCUIApplication()
-    static let outDir = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SHOT_DIR"] ?? "/tmp/umlaut-shots")
+    private let app = XCUIApplication()
+    private let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SHOT_DIR"] ?? "/tmp/umlaut-store")
+    private var field: XCUIElement { app.textViews.firstMatch }
 
-    override func setUpWithError() throws {
-        continueAfterFailure = true
-        try? FileManager.default.createDirectory(at: Self.outDir, withIntermediateDirectories: true)
-        app.launchArguments = ["--reset-user-lexicon"]
+    override func setUp() async throws {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    private func centre(_ id: String) -> CGPoint {
+        let frame = app.descendants(matching: .any)["key-\(id)"].firstMatch.frame
+        return CGPoint(x: frame.midX, y: frame.midY)
+    }
+
+    private func type(_ text: String) {
+        var known: [String: CGPoint] = [:]
+        let points = text.map { c -> CGPoint in
+            let id = c == " " ? "space" : c == "," ? "comma" : String(c).lowercased()
+            if let point = known[id] { return point }
+            known[id] = centre(id)
+            return known[id]!
+        }
+        Fingers.tap(points)
+        usleep(700_000)
+    }
+
+    private func shot(_ name: String) {
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: folder.appendingPathComponent("\(name).png"))
+    }
+
+    private func launch(_ arguments: String...) {
+        app.launchArguments = ["--skip-introduction", "--reset-user-lexicon", "--keyboard-enabled", "--full-access"] + arguments
         app.launch()
     }
 
-    func shot(_ name: String) {
-        let png = XCUIScreen.main.screenshot().pngRepresentation
-        try? png.write(to: Self.outDir.appendingPathComponent("\(name).png"))
+    private func open() {
+        launch("--system-keyboard")
+        field.tap()
+        app.switchToUmlaut()
+        XCTAssertTrue(app.descendants(matching: .any)["key-q"].waitForExistence(timeout: 10))
     }
 
-    func key(_ id: String) -> XCUIElement { app.descendants(matching: .any)["key-\(id)"] }
-
-    /// iPad renders the TabView as a floating bar rather than a UITabBar, so fall back to any
-    /// button carrying the tab's title.
-    func tab(_ title: String) -> XCUIElement {
-        let inTabBar = app.tabBars.buttons[title]
-        if inTabBar.exists { return inTabBar }
-        return app.buttons[title].firstMatch
+    func testCorrection() {
+        open()
+        type("wir sehen uns morgen auf dem weihnschtsmarlt")
+        shot("1-correction")
     }
 
-    func tap(_ ids: [String]) {
-        for id in ids {
-            let k = key(id)
-            if k.waitForExistence(timeout: 3) { k.tap() }
+    func testBothLanguages() {
+        open()
+        type("das meeting ist um neun, see you tomorr")
+        shot("2-languages")
+    }
+
+    func testGlide() {
+        open()
+        type("ich freue mich schon auf ")
+        let keys = "morgen".map { centre(String($0)) }
+        var path: [CGPoint] = []
+        for (a, b) in zip(keys, keys.dropFirst()) {
+            path += (0..<30).map { CGPoint(x: a.x + (b.x - a.x) * CGFloat($0) / 30, y: a.y + (b.y - a.y) * CGFloat($0) / 30) }
+        }
+        let backspace = centre("backspace")
+        for _ in 0..<4 {
+            Fingers.glide(path + [keys.last!], duration: 2.5)
+            shot("3-glided")
+            Fingers.tap([backspace])
         }
     }
 
-    /// Glide from key to key with a single continuous drag.
-    func swipe(_ ids: [String]) {
-        let points = ids.compactMap { id -> XCUICoordinate? in
-            let k = key(id)
-            guard k.exists else { return nil }
-            return k.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        }
-        guard points.count > 1 else { return }
-        points[0].press(forDuration: 0.05, thenDragTo: points[1], withVelocity: .default, thenHoldForDuration: 0.01)
-        // A single press/drag pair only gives a straight line; walk the remaining keys as a chain.
-        for i in 1..<(points.count - 1) {
-            points[i].press(forDuration: 0.01, thenDragTo: points[i + 1], withVelocity: .default, thenHoldForDuration: 0.01)
-        }
-    }
-
-    func testCaptureStoreScreenshots() throws {
-        // 1 – Start / onboarding
-        XCTAssertTrue(tab("Start").waitForExistence(timeout: 15))
+    /// At the pace of somebody quick, a word at a time.
+    func testTypingTest() {
+        let sentence = "Kannst du bitte noch Brot und Käse mitbringen?"
+        launch("-typingTestGoal", "sentence", "-typingTestSentence", sentence)
+        app.descendants(matching: .any)["start-typing-test"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["key-q"].waitForExistence(timeout: 10))
         sleep(1)
-        shot("01-start")
-
-        // 2 – the demo keyboard
-        tab("Ausprobieren").tap()
-        let textView = app.textViews.firstMatch
-        XCTAssertTrue(textView.waitForExistence(timeout: 10))
-        textView.tap()
-        sleep(3)   // engine load + keyboard animation
-        shot("02-keyboard")
-
-        // 3 – typing with a typo that autocorrect fixes, so the suggestion bar has content
-        tap(["h", "a", "k", "k", "o"])
-        sleep(1)
-        shot("03-autocorrect")
-        tap(["space"])
-        tap(["w", "e", "l", "t"])
-        sleep(1)
-        shot("04-suggestions")
-
-        // 4 – emoji panel
-        let emoji = key("emoji")
-        if emoji.waitForExistence(timeout: 3) {
-            emoji.tap()
-            sleep(2)
-            shot("05-emoji")
-            let abc = key("abc")
-            if abc.exists { abc.tap() }
+        let keys = Dictionary(uniqueKeysWithValues: Set(sentence.lowercased().filter { $0.isLetter }).map { ($0, centre(String($0))) })
+        let space = centre("space"), start = Date()
+        var typed = 0
+        for word in sentence.lowercased().dropLast().split(separator: " ") {
+            let wait = start.addingTimeInterval(Double(typed) * 0.17).timeIntervalSinceNow
+            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+            Fingers.tap((typed == 0 ? [] : [space]) + word.compactMap { keys[$0] })
+            typed += word.count + 1
+            if typed == 26 { shot("4-running") }
         }
+        Fingers.tap([centre("123")])
+        Fingers.tap([centre("sym?")])
+        XCTAssertTrue(app.descendants(matching: .any)["typing-again"].waitForExistence(timeout: 5))
+        sleep(1)
+        shot("4-result")
+    }
 
-        // 5 – settings
-        tab("Einstellungen").tap()
-        sleep(2)
-        shot("06-settings")
-
-        // 6 – learned words / tap map detail screens
-        let tapMap = app.buttons["Deine Tap Map"].firstMatch
-        if tapMap.waitForExistence(timeout: 3) {
-            tapMap.tap()
-            sleep(2)
-            shot("07-tapmap")
-        }
+    func testTapMap() {
+        launch("--sample-data")
+        app.buttons["Einstellungen"].firstMatch.tap()
+        let row = app.descendants(matching: .any)["settings-tapMap"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        sleep(1)
+        shot("5-tap-map")
     }
 }

@@ -1,0 +1,3 @@
+Harness.xcodeproj/
+# Copy the app's Umlaut/LanguagePacks/emoji.tsv here to see the emoji panel filled.
+Resources/emoji.tsv

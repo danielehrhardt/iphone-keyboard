@@ -1,6 +1,8 @@
 import UIKit
-import KeyboardCore
+import UmlautLayout
+import UmlautServices
 
+@MainActor
 protocol AIPanelDelegate: AnyObject {
     /// A feature chip (or one of its option chips) was tapped: run it on the current source.
     func aiPanel(_ panel: AIPanelView, didRequest feature: AIFeature, tone: AIRewriteTone, target: AITranslationTarget)
@@ -165,11 +167,11 @@ final class AIPanelView: UIView {
 
     func apply(theme: KeyboardTheme) {
         self.theme = theme
-        lettersButton.tintColor = theme.functionKeyText
-        lettersButton.backgroundColor = theme.functionKeyBackground
+        lettersButton.tintColor = theme.text
+        lettersButton.backgroundColor = theme.cap
         lettersButton.layer.cornerCurve = .continuous
         lettersButton.layer.cornerRadius = 8
-        undoButton.tintColor = theme.keyText
+        undoButton.tintColor = theme.text
         settingsButton.tintColor = theme.hintText
         modelLabel.textColor = theme.hintText
         renderChips()
@@ -250,8 +252,8 @@ final class AIPanelView: UIView {
 
     private func style(_ b: UIButton, selected: Bool) {
         guard var config = b.configuration else { return }
-        config.baseBackgroundColor = selected ? theme.accent : theme.functionKeyBackground
-        config.baseForegroundColor = selected ? theme.onAccent : theme.keyText
+        config.baseBackgroundColor = selected ? theme.accent : theme.cap
+        config.baseForegroundColor = selected ? theme.onAccent : theme.text
         b.configuration = config
         b.accessibilityTraits = selected ? [.button, .selected] : .button
     }
@@ -339,7 +341,7 @@ final class AIPanelView: UIView {
             add(MessageView(theme: theme, symbol: error.needsSetup ? "key" : "exclamationmark.triangle",
                             title: error.errorDescription ?? "Fehler",
                             detail: error.needsSetup ? "API-Schlüssel und Modell legst du in der Umlaut-App unter Einstellungen › KI fest." : "Tippe auf die Funktion, um es noch einmal zu versuchen.",
-                            tint: error.needsSetup ? theme.accent : theme.keyText))
+                            tint: error.needsSetup ? theme.accent : theme.text))
             if error.needsSetup {
                 let b = makeChip(title: "In der App einrichten", symbol: "arrow.up.forward.app", size: 14)
                 b.accessibilityIdentifier = "ai-open-settings"
@@ -399,14 +401,12 @@ final class AIPanelView: UIView {
             accessibilityLabel = text
             accessibilityHint = action
             accessibilityTraits = .button
-            backgroundColor = theme.keyBackground
+            backgroundColor = theme.cap
             layer.cornerCurve = .continuous
             layer.cornerRadius = 12
-            layer.borderWidth = 0.5
-            layer.borderColor = theme.popupRim.cgColor
             label.text = text
             label.font = .systemFont(ofSize: 15)
-            label.textColor = theme.keyText
+            label.textColor = theme.text
             label.numberOfLines = 0
             label.isUserInteractionEnabled = false
             addSubview(label)
@@ -436,9 +436,9 @@ final class AIPanelView: UIView {
             hint.textAlignment = .right
         }
 
-        @objc private func down() { backgroundColor = theme.keyPressedBackground }
+        @objc private func down() { backgroundColor = theme.capPressed }
         @objc private func up() {
-            UIView.animate(withDuration: 0.18) { self.backgroundColor = self.theme.keyBackground }
+            UIView.animate(withDuration: 0.18) { self.backgroundColor = self.theme.cap }
         }
     }
 
@@ -459,7 +459,7 @@ final class AIPanelView: UIView {
             addSubview(icon)
             titleLabel.text = title
             titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
-            titleLabel.textColor = theme.keyText
+            titleLabel.textColor = theme.text
             titleLabel.numberOfLines = 3
             addSubview(titleLabel)
             detailLabel.text = detail
@@ -528,7 +528,7 @@ final class AIPanelView: UIView {
             addSubview(icon)
             label.text = Self.title(for: feature)
             label.font = .systemFont(ofSize: 15, weight: .medium)
-            label.textColor = theme.keyText
+            label.textColor = theme.text
             label.textAlignment = .center
             addSubview(label)
             for (i, d) in dots.enumerated() {
@@ -582,6 +582,7 @@ final class AIPanelView: UIView {
 }
 
 /// A view the panel stacks in its content area; it reports its height for the available width.
+@MainActor
 protocol AIPanelContent: AnyObject {
     func height(for width: CGFloat) -> CGFloat
 }

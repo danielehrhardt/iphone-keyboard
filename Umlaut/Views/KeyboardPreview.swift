@@ -1,217 +1,201 @@
 import SwiftUI
-import KeyboardCore
+import UmlautInput
+import UmlautLayout
+import UmlautServices
 
-/// A non-interactive rendering of a language's letters layer, laid out with the very same
-/// `KeyboardGeometry` the extension uses, so the preview matches the real keyboard exactly.
+/// A picture of the keyboard, drawn with the real one's geometry and colours.
 struct KeyboardPreview: View {
 
-    enum Trail {
-        case none
-        /// Decorative gesture across h → a → l → o (spells "hallo" and "hello" alike).
-        case hallo
+    struct Look: Equatable {
+        var accent: KeyboardSettings.Accent = .blue
+        var keySize: KeyboardSettings.KeySize = .regular
+        /// `nil` follows the surroundings.
+        var scheme: ColorScheme?
+        var layoutLanguage: KeyboardLanguage = .german
+        var umlautKeys = true
+        var commaKey = true
+        var emojiOnCommaKey = true
+        var digits = true
+        var suggestions = true
+        var clipboard = true
+        /// A finger gliding over "und".
+        var trail = false
+        /// The enlarged letter above a key being pressed.
+        var bubble = false
+        /// The return key as it looks in a field that sends something.
+        var sends = false
     }
 
-    var accent: KeyboardSettings.Accent = .blue
-    var keySize: KeyboardSettings.KeySize = .regular
-    /// `nil` follows the surrounding environment.
-    var scheme: ColorScheme?
-    var trail: Trail = .none
-    var animatesTrail = false
-    var cornerRadius: CGFloat = 16
-    var showsCommaKey = true
-    var emojiOnCommaKey = true
-    var language: KeyboardLanguage = .default
-    var showsLanguageName = false
-    var germanUmlautKeys = true
+    var look: Look
+    var showsStrip = true
+    /// A key that is being pressed right now, by the character it types.
+    var pressed: Character?
 
-    @Environment(\.colorScheme) private var environmentScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isAnimatingTrail = false
+    @Environment(\.colorScheme) private var surroundingScheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
-    /// Length of the bright head that runs along the trail, as a fraction of the whole path.
-    private static let tailLength: CGFloat = 0.45
+    /// The size of an iPhone keyboard in points; everything scales with it.
+    private static let width: CGFloat = 390
+    private static let keysHeight: CGFloat = 216
+    private static let stripHeight: CGFloat = 44
+    private static let cornerRadius: CGFloat = 26
+    private static let bubbleKey: Character = "e"
 
-    /// Reference width of an iPhone keyboard; all metrics are scaled from it.
-    private static let referenceWidth: CGFloat = 390
-    private static let referenceHeight: CGFloat = 216
+    private var theme: KeyboardTheme {
+        let rgb = look.accent.rgb
+        return KeyboardTheme(isDark: (look.scheme ?? surroundingScheme) == .dark,
+                             accent: UIColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1),
+                             strongContrast: contrast == .increased, opaque: true)
+    }
+
+    private var stripHeight: CGFloat { showsStrip ? Self.stripHeight : 0 }
+    private var keysHeight: CGFloat { Self.keysHeight * look.keySize.heightMultiplier }
+
     private var layout: KeyboardLayout {
-        KeyboardLayouts.letters(options: LayoutOptions(showsCommaKey: showsCommaKey, emojiOnCommaKey: emojiOnCommaKey,
-                                                       language: language, showsLanguageName: showsLanguageName,
-                                                       germanUmlautKeys: germanUmlautKeys))
+        KeyboardLayouts.letters(options: LayoutOptions(needsGlobeKey: false, showsCommaKey: look.commaKey, emojiOnCommaKey: look.emojiOnCommaKey,
+                                                       language: look.layoutLanguage, germanUmlautKeys: look.umlautKeys))
     }
-
-    private var isDark: Bool { (scheme ?? environmentScheme) == .dark }
-    private var accentColor: Color { accent.color }
 
     var body: some View {
         GeometryReader { proxy in
-            let scale = max(proxy.size.width / Self.referenceWidth, 0.01)
-            let geometry = KeyboardGeometry(layout: layout, size: proxy.size, metrics: metrics(scale: scale))
-            ZStack {
-                ForEach(geometry.keyFrames, id: \.self) { keyFrame in
-                    cap(for: keyFrame, geometry: geometry, scale: scale)
-                        .frame(width: keyFrame.frame.width, height: keyFrame.frame.height)
-                        .position(x: keyFrame.frame.midX, y: keyFrame.frame.midY)
+            let scale = max(proxy.size.width / Self.width, 0.01)
+            let strip = stripHeight * scale
+            // Without the strip the top row meets the round corners and needs more room.
+            let geometry = KeyboardGeometry(layout: layout, size: CGSize(width: proxy.size.width, height: max(1, proxy.size.height - strip)),
+                                            metrics: .init(horizontalGap: 6 * scale, verticalGap: 11 * scale, sideInset: 9 * scale,
+                                                           topInset: (showsStrip ? 6 : 10) * scale, bottomInset: 10 * scale))
+            ZStack(alignment: .topLeading) {
+                if showsStrip { suggestions(scale: scale).frame(height: strip) }
+                ZStack(alignment: .topLeading) {
+                    ForEach(geometry.keyFrames, id: \.key.id) { frame in
+                        cap(frame.key, scale: scale)
+                            .frame(width: frame.frame.width, height: frame.frame.height)
+                            .position(x: frame.frame.midX, y: frame.frame.midY)
+                    }
+                    if look.trail {
+                        Path(trail(in: geometry, scale: scale)).fill(Color(uiColor: theme.accent).opacity(0.75))
+                    }
+                    if look.bubble, let frame = geometry.keyFrames.first(where: { $0.key.character == Self.bubbleKey }) {
+                        bubble(for: frame, scale: scale)
+                    }
                 }
-                if trail == .hallo {
-                    swipeTrail(in: geometry, scale: scale)
-                }
+                .offset(y: strip)
             }
         }
-        .aspectRatio(Self.referenceWidth / (Self.referenceHeight * keySize.heightMultiplier), contentMode: .fit)
-        .background(backgroundColor)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .aspectRatio(Self.width / (keysHeight + stripHeight), contentMode: .fit)
+        .background(Color(uiColor: theme.backdropFallback))
+        .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         .accessibilityElement()
-        .accessibilityLabel("Vorschau der Tastatur: \(language.title)")
-        .onAppear(perform: startTrailAnimation)
+        .accessibilityLabel("Vorschau der Tastatur")
+        .accessibilityValue(look.layoutLanguage.layoutTitle)
     }
 
-    // MARK: Keys
+    // MARK: Parts
 
-    private func metrics(scale: CGFloat) -> KeyboardGeometry.Metrics {
-        KeyboardGeometry.Metrics(horizontalGap: 6 * scale, verticalGap: 11 * scale,
-                                 sideInset: 3 * scale, topInset: 8 * scale, bottomInset: 4 * scale)
-    }
-
-    @ViewBuilder
-    private func cap(for keyFrame: KeyFrame, geometry: KeyboardGeometry, scale: CGFloat) -> some View {
-        let key = keyFrame.key
-        let isReturn = key.action == .newline
-        let radius = max(2, 8 * scale)
-        ZStack {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(capColor(for: key, isReturn: isReturn))
-                .overlay(
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(Color.white.opacity(isDark ? 0.16 : 0.7), lineWidth: max(0.5, scale * 0.8))
-                        .mask(LinearGradient(colors: [.white, .clear], startPoint: .top, endPoint: .center))
-                )
-                .shadow(color: .black.opacity(isDark ? 0.42 : 0.28), radius: max(0.3, scale * 0.6), x: 0, y: max(0.5, scale))
-            label(for: key, rowHeight: geometry.rowHeight)
-                .foregroundStyle(isReturn ? Color.white : (isDark ? Color.white : Color.black))
-            if key.longPressAction == .emoji {
-                // Same corner smiley the real key shows for "hold for emoji".
-                Image(systemName: "face.smiling")
-                    .font(.system(size: geometry.rowHeight * 0.2, weight: .medium))
-                    .foregroundStyle((isDark ? Color.white : Color.black).opacity(0.45))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .padding(max(1, 2 * scale))
+    private func suggestions(scale: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            Image(systemName: "list.clipboard").opacity(look.clipboard ? 1 : 0).frame(width: 44 * scale)
+            ForEach(Array(["um", "und", "uns"].enumerated()), id: \.offset) { index, word in
+                Color(uiColor: theme.divider).frame(width: 1, height: 20 * scale).opacity(index > 0 && look.suggestions ? 1 : 0)
+                Text(word)
+                    .fontWeight(look.trail && word == "und" ? .semibold : .regular)
+                    .opacity(look.suggestions ? 1 : 0)
+                    .frame(maxWidth: .infinity)
             }
+            Image(systemName: "keyboard.chevron.compact.down").frame(width: 44 * scale)
         }
+        .font(.system(size: 17 * scale))
+        .foregroundStyle(Color(uiColor: theme.secondaryText))
+        .frame(maxHeight: .infinity)
+        .padding(.horizontal, 4 * scale)
+    }
+
+    private func cap(_ key: Key, scale: CGFloat) -> some View {
+        let sends = look.sends && key.action == .newline
+        let isPressed = pressed.map { $0 == " " ? key.action == .space : key.character == $0 } ?? false
+        return RoundedRectangle(cornerRadius: KeyboardTheme.cornerRadius * scale, style: .continuous)
+            .fill(Color(uiColor: sends ? theme.accent : isPressed ? theme.capPressed : theme.cap))
+            .overlay {
+                label(for: key, scale: scale).foregroundStyle(Color(uiColor: sends ? theme.onAccent : theme.text))
+            }
+            .overlay(alignment: .topTrailing) {
+                Group {
+                    if look.digits, let digit = layout.holdDigits[key.id] {
+                        Text(digit)
+                    } else if key.longPressAction == .emoji {
+                        Image(systemName: "face.smiling")
+                    }
+                }
+                .font(.system(size: 9 * scale))
+                .foregroundStyle(Color(uiColor: theme.hintText))
+                .padding(.trailing, 4 * scale)
+                .padding(.top, 3 * scale)
+            }
     }
 
     @ViewBuilder
-    private func label(for key: Key, rowHeight: CGFloat) -> some View {
-        if let symbol = key.symbolName {
-            Image(systemName: symbol)
-                .font(.system(size: rowHeight * 0.34, weight: .regular))
+    private func label(for key: Key, scale: CGFloat) -> some View {
+        if key.action == .newline, look.sends {
+            Text("Senden").font(.system(size: 16 * scale, weight: .medium))
+        } else if let symbol = key.symbolName {
+            Image(systemName: symbol).font(.system(size: 19 * scale))
         } else if key.action == .space {
-            if showsLanguageName {
-                Text(key.label)
-                    .font(.system(size: rowHeight * 0.3, weight: .regular))
-                    .opacity(0.8)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.4)
-            }
+            Text(key.label).font(.system(size: 16 * scale)).foregroundStyle(Color(uiColor: theme.secondaryText))
         } else {
-            Text(key.isLetter ? key.label.uppercased() : key.label)
-                .font(.system(size: rowHeight * (key.isLetter ? 0.46 : 0.36), weight: .regular))
-                .lineLimit(1)
-                .minimumScaleFactor(0.4)
+            Text(key.label)
+                .font(.system(size: (key.isLetter ? 25 : key.isFunction ? 18 : 22) * scale))
+                .offset(y: key.isLetter ? -scale : 0)
         }
     }
 
-    private func capColor(for key: Key, isReturn: Bool) -> Color {
-        if isReturn { return accentColor }
-        if key.isFunction { return isDark ? Color.white.opacity(0.13) : Color(red: 0.56, green: 0.60, blue: 0.66).opacity(0.42) }
-        return isDark ? Color.white.opacity(0.30) : Color.white.opacity(0.94)
+    private func bubble(for frame: KeyFrame, scale: CGFloat) -> some View {
+        let height = 46 * scale
+        return RoundedRectangle(cornerRadius: height * 0.27, style: .continuous)
+            .fill(Color(uiColor: theme.bubble))
+            .shadow(color: .black.opacity(Double(theme.bubbleShadowOpacity)), radius: 9 * scale, y: 3 * scale)
+            .overlay {
+                Text(frame.key.label).font(.system(size: 31 * scale)).foregroundStyle(Color(uiColor: theme.text))
+            }
+            .frame(width: 50 * scale, height: height)
+            .position(x: frame.frame.midX, y: frame.frame.minY - height / 2 - 2 * scale)
     }
 
-    /// Stands in for the translucent system material the real keyboard sits on.
-    private var backgroundColor: some ShapeStyle {
-        isDark
-            ? LinearGradient(colors: [Color(red: 0.15, green: 0.15, blue: 0.17), Color(red: 0.10, green: 0.10, blue: 0.12)], startPoint: .top, endPoint: .bottom)
-            : LinearGradient(colors: [Color(red: 0.86, green: 0.87, blue: 0.90), Color(red: 0.80, green: 0.82, blue: 0.86)], startPoint: .top, endPoint: .bottom)
+    // MARK: Trail
+
+    private func trail(in geometry: KeyboardGeometry, scale: CGFloat) -> CGPath {
+        let corners = "und".compactMap { letter in geometry.keyFrames.first { $0.key.character == letter }?.center }
+        let points = Self.curve(through: corners)
+        return TrailLayer.outline(points, widths: points.indices.map { i in
+            let age = CGFloat(i) / CGFloat(max(points.count - 1, 1))
+            return (2 + 6 * age) * scale
+        })
     }
 
-    // MARK: Swipe trail
-
-    private var trailGradient: LinearGradient {
-        LinearGradient(colors: [accentColor.opacity(0.15), accentColor, accentColor.opacity(0.85)],
-                       startPoint: .leading, endPoint: .trailing)
-    }
-
-    /// The full gesture, plus a brighter head sweeping along it.
-    @ViewBuilder
-    private func swipeTrail(in geometry: KeyboardGeometry, scale: CGFloat) -> some View {
-        let centers = geometry.letterCenters
-        let points = "halo".compactMap { centers[$0] }
-        let style = StrokeStyle(lineWidth: max(2, geometry.rowHeight * 0.24), lineCap: .round, lineJoin: .round)
-        let sweeps = animatesTrail && !reduceMotion
-        ZStack {
-            TrailShape(points: points, phase: 1, tail: 0)
-                .stroke(accentColor.opacity(0.3), style: style)
-            TrailShape(points: points,
-                       phase: sweeps ? (isAnimatingTrail ? 1 + Self.tailLength : 0) : 1,
-                       tail: sweeps ? Self.tailLength : 0)
-                .stroke(trailGradient, style: style)
+    /// A cardinal spline: it passes through every key, with only a slight swing around the corners.
+    private static func curve(through corners: [CGPoint], steps: Int = 24, swing: CGFloat = 0.22) -> [CGPoint] {
+        guard corners.count > 2 else { return corners }
+        let p = [corners[0]] + corners + [corners[corners.count - 1]]
+        var points = [corners[0]]
+        for i in 1..<(p.count - 2) {
+            for step in 1...steps {
+                let t = CGFloat(step) / CGFloat(steps), t2 = t * t, t3 = t2 * t
+                func mix(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat) -> CGFloat {
+                    (2 * t3 - 3 * t2 + 1) * b + (t3 - 2 * t2 + t) * swing * (c - a) + (3 * t2 - 2 * t3) * c + (t3 - t2) * swing * (d - b)
+                }
+                points.append(CGPoint(x: mix(p[i - 1].x, p[i].x, p[i + 1].x, p[i + 2].x), y: mix(p[i - 1].y, p[i].y, p[i + 1].y, p[i + 2].y)))
+            }
         }
-        .blur(radius: max(0.5, scale * 1.2))
-        .allowsHitTesting(false)
-    }
-
-    private func startTrailAnimation() {
-        guard trail == .hallo, animatesTrail, !reduceMotion, !isAnimatingTrail else { return }
-        withAnimation(.easeInOut(duration: 2.6).repeatForever(autoreverses: false)) {
-            isAnimatingTrail = true
-        }
+        return points
     }
 }
 
-/// A rounded polyline through the given points (quadratic smoothing at every corner).
-/// `tail == 0` draws the whole path; otherwise only the segment ending at `phase`,
-/// which is what gets animated (the raw phase interpolates, unlike clamped trim bounds).
-private struct TrailShape: Shape {
-    var points: [CGPoint]
-    var phase: CGFloat
-    var tail: CGFloat
-
-    var animatableData: CGFloat {
-        get { phase }
-        set { phase = newValue }
+extension KeyboardPreview.Look {
+    /// How the keyboard looks with the current settings.
+    @MainActor
+    init(_ settings: SettingsStore) {
+        self.init(accent: settings.accent, keySize: settings.keySize, scheme: settings.theme.colorScheme,
+                  layoutLanguage: settings.layoutLanguage, umlautKeys: settings.germanUmlautKeys,
+                  commaKey: settings.commaKey, emojiOnCommaKey: settings.emojiOnCommaKey, digits: settings.longPressNumbers,
+                  suggestions: settings.predictions, clipboard: settings.clipboardHistory)
     }
-
-    func path(in rect: CGRect) -> Path {
-        let full = smoothPath()
-        guard tail > 0 else { return full }
-        let to = min(max(phase, 0), 1)
-        let from = min(max(phase - tail, 0), 1)
-        guard to > from else { return Path() }
-        return full.trimmedPath(from: from, to: to)
-    }
-
-    private func smoothPath() -> Path {
-        var path = Path()
-        guard let first = points.first else { return path }
-        path.move(to: first)
-        guard points.count > 2 else {
-            if points.count == 2 { path.addLine(to: points[1]) }
-            return path
-        }
-        for index in 1..<(points.count - 1) {
-            let current = points[index], next = points[index + 1]
-            let mid = CGPoint(x: (current.x + next.x) / 2, y: (current.y + next.y) / 2)
-            path.addQuadCurve(to: mid, control: current)
-        }
-        path.addQuadCurve(to: points[points.count - 1], control: points[points.count - 2])
-        return path
-    }
-}
-
-#Preview {
-    VStack(spacing: 20) {
-        KeyboardPreview(accent: .indigo, trail: .hallo)
-        KeyboardPreview(accent: .orange, keySize: .compact, scheme: .dark)
-    }
-    .padding()
 }
