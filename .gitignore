@@ -37,3 +37,5 @@ Tools/bench/android/*-glides*
 Tools/bench/iphone/sets/
 Tools/bench/iphone/Typer.xcodeproj/
 Tools/bench/iphone/out/
+
+__pycache__/
