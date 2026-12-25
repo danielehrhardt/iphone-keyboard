@@ -42,7 +42,7 @@ The touches are simulated, and Umlaut's weights were tuned on other sentences ty
 simulated hand.
 
 Glides come from people: 116 whole sentences (1,096 words) of the open data set at swipe.futo.org,
-none left out for being hard, from sessions Umlaut wasn't tuned on. The sentences are from Wikipedia,
+none left out for being hard, from sessions Umlaut wasn't tuned on. They read like an encyclopedia,
 full of names and long compounds. HeliBoard can't glide without a library of Google's.
 
 | Glides of people | Umlaut | Gboard | FUTO |
