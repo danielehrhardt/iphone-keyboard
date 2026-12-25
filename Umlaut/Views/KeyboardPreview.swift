@@ -139,8 +139,6 @@ struct KeyboardPreview: View {
             Text("Senden").font(.system(size: 16 * scale, weight: .medium))
         } else if let symbol = key.symbolName {
             Image(systemName: symbol).font(.system(size: 19 * scale))
-        } else if key.action == .space {
-            Text(key.label).font(.system(size: 16 * scale)).foregroundStyle(Color(uiColor: theme.secondaryText))
         } else {
             Text(key.label)
                 .font(.system(size: (key.isLetter ? 25 : key.isFunction ? 18 : 22) * scale))

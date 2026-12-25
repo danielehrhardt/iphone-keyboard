@@ -182,7 +182,7 @@ public struct KeyboardGeometry: Hashable, Sendable {
         /// 123 together with the end of a word ("?") and before one (a number); backspace anywhere.
         static let symbolsAtEnd: Float = 0.03, symbolsAtStart: Float = 0.005, backspace: Float = 0.02
         /// Period and comma together with the end of a word; and the space bar before a word.
-        static let punctuationAtEnd: Float = 0.12, punctuationAtStart: Float = 0.002, spaceAtStart: Float = 0.02
+        static let punctuationAtEnd: Float = 0.05, punctuationAtStart: Float = 0.002, spaceAtStart: Float = 0.02
         /// Finger pads land a little below where the user believes they tapped; touches are
         /// nudged upward to compensate (fraction of the row height). Part of the feature, so
         /// disabling dynamic hit targets restores the plain hit test exactly.

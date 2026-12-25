@@ -21,14 +21,6 @@ public enum KeyboardLanguage: String, CaseIterable, Codable, Hashable, Sendable,
         }
     }
 
-    /// Label of the space bar.
-    public var spaceLabel: String {
-        switch self {
-        case .german: return "Leerzeichen"
-        case .english: return "space"
-        }
-    }
-
     public var localeIdentifier: String {
         switch self {
         case .german: return "de_DE"

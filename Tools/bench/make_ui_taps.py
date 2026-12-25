@@ -20,7 +20,7 @@ for row, letters in enumerate(["qwertzuiopü", "asdfghjklöä"]):
     for i, c in enumerate(letters): KEYS[c] = (3 + UNIT / 2 + i * PX, ROW_Y[row])
 for i, c in enumerate("yxcvbnm"): KEYS[c] = (195 + (i - 3) * PX, ROW_Y[2])
 KEYS["^"] = ((3 + KEYS["y"][0] - UNIT / 2 - 6) / 2, ROW_Y[2])
-KEYS["_"] = ((3 + 1.5 * UNIT + 9 + UNIT + 6 + 387 - (2.2 * UNIT + 7.2) - 12 - UNIT) / 2, ROW_Y[3])
+KEYS["_"] = ((3 + 1.5 * UNIT + 9 + UNIT + 6 + 387 - (1.6 * UNIT + 3.6) - 12 - UNIT) / 2, ROW_Y[3])
 
 written = 0
 with open(a.out, "w") as out:

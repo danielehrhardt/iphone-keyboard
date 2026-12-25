@@ -33,6 +33,14 @@ public struct LanguageRules: Sendable {
     /// Characters that end a sentence.
     public static let sentenceTerminators: Set<Character> = [".", "!", "?", "…"]
 
+    /// What follows a full stop in addresses and file names, without a space.
+    public static let domainEndings: Set<String> = ["de", "com", "net", "org", "eu", "at", "ch", "io", "ai", "me", "tv", "co", "uk", "app", "dev", "info",
+                                                    "shop", "store", "online", "blog", "cloud", "pdf", "jpg", "png", "doc", "docx", "xls", "xlsx", "zip", "txt", "html", "js"]
+
+    /// Words that hardly ever end a sentence.
+    public static let neverLast: Set<String> = ["der", "die", "das", "den", "dem", "des", "am", "im", "vom", "zum", "zur", "beim", "ins", "ans", "in",
+                                                "und", "oder", "für", "von", "weil", "dass", "wenn", "the", "an", "and", "or", "of"]
+
     /// Quotes and brackets that may open a sentence without changing what follows.
     public static let openingDelimiters: Set<Character> = ["(", "[", "{", "„", "“", "\"", "‚", "‘", "«", "»", "›"]
 
