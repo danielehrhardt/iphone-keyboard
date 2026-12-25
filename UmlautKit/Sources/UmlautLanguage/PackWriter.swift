@@ -92,7 +92,7 @@ public enum PackWriter {
         // Trie, compound parts, letters
         let trie = Trie(source: source)
         add(.nodeMask, trie.mask); add(.nodeChild, trie.child); add(.nodeTerminal, trie.terminal)
-        add(.nodeBest, trie.best); add(.nodeMass, trie.mass); add(.terminals, trie.terminals)
+        add(.nodeBest, trie.best); add(.nodeMass, trie.mass); add(.nodeHead, trie.heads); add(.nodeModifier, trie.modifiers); add(.terminals, trie.terminals)
         var mOffsets: [UInt32] = [0], mBytes: [UInt8] = []
         for m in source.modifiers { mBytes += Array(m.text.utf8); mOffsets.append(UInt32(mBytes.count)) }
         add(.modifierProb, source.modifiers.map(\.logProb)); add(.modifierOffsets, mOffsets); add(.modifierBytes, mBytes)
@@ -134,15 +134,15 @@ public enum PackWriter {
     /// finds any of them.
     private struct Trie {
         var mask: [UInt32] = [], child: [UInt32] = [], terminal: [UInt32] = []
-        var best: [UInt8] = [], mass: [UInt8] = [], terminals: [UInt32] = []
+        var best: [UInt8] = [], mass: [UInt8] = [], heads: [UInt8] = [], modifiers: [UInt8] = [], terminals: [UInt32] = []
 
         init(source: PackSource) {
-            struct Entry { let codes: [UInt8]; let value: UInt32; let logProb: Float }
+            struct Entry { let codes: [UInt8]; let value: UInt32; let logProb: Float; var isHead = false; var modifier = -Float.infinity }
             var entries: [Entry] = []
             for (id, w) in source.words.enumerated() where id >= ReservedWord.firstWord {
                 let codes = KeyAlphabet.codes(w.text)
                 guard !codes.isEmpty else { continue }
-                entries.append(Entry(codes: codes, value: UInt32(id), logProb: w.logProb))
+                entries.append(Entry(codes: codes, value: UInt32(id), logProb: w.logProb, isHead: w.flags.contains(.compoundHead)))
                 if w.text.contains("ß") {
                     entries.append(Entry(codes: KeyAlphabet.codes(w.text.replacingOccurrences(of: "ß", with: "ss")),
                                          value: UInt32(id) | PackFormat.aliasTerminal, logProb: w.logProb))
@@ -150,7 +150,7 @@ public enum PackWriter {
             }
             for (i, m) in source.modifiers.enumerated() {
                 let codes = KeyAlphabet.codes(m.text)
-                if !codes.isEmpty { entries.append(Entry(codes: codes, value: UInt32(i) | PackFormat.modifierTerminal, logProb: -.infinity)) }
+                if !codes.isEmpty { entries.append(Entry(codes: codes, value: UInt32(i) | PackFormat.modifierTerminal, logProb: -.infinity, modifier: m.logProb)) }
             }
             entries.sort { a, b in
                 a.codes == b.codes ? a.value & PackFormat.terminalIndex < b.value & PackFormat.terminalIndex : a.codes.lexicographicallyPrecedes(b.codes)
@@ -170,12 +170,16 @@ public enum PackWriter {
                 } else {
                     terminal.append(0)
                 }
-                var top = -Float.infinity, sum = 0.0
+                var top = -Float.infinity, topHead = top, topModifier = top, sum = 0.0
+                for e in entries[range] { topModifier = max(topModifier, e.modifier) }
                 for e in entries[range] where e.logProb > -.infinity {
                     top = max(top, e.logProb)
+                    if e.isHead { topHead = max(topHead, e.logProb) }
                     if e.value & PackFormat.aliasTerminal == 0 { sum += exp(Double(e.logProb)) }
                 }
                 best.append(top == -.infinity ? 254 : PackFormat.quantize(top))
+                modifiers.append(topModifier == -.infinity ? PackFormat.none : PackFormat.quantize(topModifier))
+                heads.append(topHead == -.infinity ? PackFormat.none : PackFormat.quantize(topHead))
                 mass.append(sum > 0 ? PackFormat.quantize(Float(log(sum))) : 254)
                 var bits: UInt32 = 0
                 child.append(UInt32(queue.count))

@@ -24,10 +24,12 @@ enum PackFormat {
         case characters
         /// 22 and 23 were an index by first and last letter; files that still have it are fine.
         case codeOffsets = 24, codes
+        case nodeHead, nodeModifier
     }
 
     /// Log-probabilities in one byte: 0.1 nat steps down to −25.4; 255 = none.
     static let step: Float = 0.1
+    static let none: UInt8 = 255
     @inline(__always) static func quantize(_ logProb: Float) -> UInt8 {
         UInt8(min(254, max(0, (-logProb / step).rounded())))
     }

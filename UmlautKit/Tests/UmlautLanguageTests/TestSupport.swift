@@ -26,7 +26,8 @@ enum TestSupport {
     }
 
     /// A pack trained on a handful of sentences: maximum-likelihood n-grams with a fixed share
-    /// left for backing off. `flags`: per word; `extra`: words with counts beyond the sentences.
+    /// left for backing off. `flags`: per word; `extra`: words with counts beyond the sentences;
+    /// `modifiers`: as often as they are named.
     static func pack(_ language: KeyboardLanguage = .german, sentences: [String], extra: [String: Int] = [:],
                      flags: [String: WordFlags] = [:], modifiers: [String] = []) throws -> LanguagePack {
         var counts: [String: Int] = extra
@@ -60,7 +61,7 @@ enum TestSupport {
             PackSource.Trigram($0.key.a, $0.key.b, $0.key.c, logProb: log(0.6 * Float($0.value) / Float(pairTotals[Pair(a: $0.key.a, b: $0.key.b)]!)))
         }
         let source = PackSource(language: language, words: words, bigrams: bigrams, trigrams: trigrams,
-                                modifiers: modifiers.map { PackSource.Modifier($0, logProb: log(1 / Float(modifiers.count))) })
+                                modifiers: Set(modifiers).sorted().map { m in PackSource.Modifier(m, logProb: log(Float(modifiers.filter { $0 == m }.count) / Float(modifiers.count))) })
         return try LanguagePack(data: PackWriter.data(for: source))
     }
 }

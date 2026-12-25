@@ -101,6 +101,8 @@ public final class TouchEngine {
         var holdDelay: TimeInterval = 0
         /// Where the finger rested when its bubble opened, and the option it was given.
         var choosingFrom: (x: CGFloat, option: Int) = (0, 0)
+        /// Number of points it had by then.
+        var pointsBeforeBubble = 0
         /// Being settled right now: a layer switch caused by its neighbour must not throw it away.
         var isSpared = false
 
@@ -326,6 +328,18 @@ public final class TouchEngine {
         return distance(finger.lastPoint, finger.startPoint) > slideThreshold(geometry)
     }
 
+    /// Someone who rested on the first letter of a glide, thinking, finds the bubble open. Picking
+    /// from it goes along the row, to and fro and a little up or down, but not straight to the row
+    /// below, nor over the bubble, nor far past its ends.
+    private func setsOffToGlide(_ finger: Finger, from bubble: TouchBubble, _ g: KeyboardGeometry) -> Bool {
+        guard features.glides, finger.start.key.isLetter else { return false }
+        let p = finger.lastPoint, way = finger.points[(finger.pointsBeforeBubble - 1)...], row = g.rowHeight + g.verticalGap
+        func isSteep(from q: CGPoint) -> Bool { abs(p.y - q.y) > abs(p.x - q.x) * 0.6 }
+        if p.x < bubble.frame.minX - g.unitWidth * 4 || p.x > bubble.frame.maxX + g.unitWidth * 4 { return true }
+        if p.y < bubble.frame.minY - row / 2 { return isSteep(from: way.first!) }
+        return p.y > way.first!.y + row / 2 && way.contains { p.y - $0.y > max(row * 0.9, 44) && isSteep(from: $0) }
+    }
+
     /// Finishes several fingers in the order they landed: where they lifted, or where they are.
     private func settle(_ batch: [(finger: Finger, lift: TouchInput?)]) {
         let ordered = batch.sorted { $0.finger.order < $1.finger.order }
@@ -369,6 +383,9 @@ public final class TouchEngine {
                 finger.phase = .gliding(announced: true, lastPreview: touch.time)
                 emit(.glideMoved(finger.points, finger.times), from: finger)
             }
+
+        case .choosing(let bubble) where setsOffToGlide(finger, from: bubble, geometry):
+            beginGlide(finger)
 
         case .choosing(var bubble):
             let index = bubble.index(at: p.x, from: finger.choosingFrom, in: bubbleArea(geometry))
@@ -644,6 +661,7 @@ public final class TouchEngine {
             let bubble = TouchBubble.alternates(options, over: finger.current.frame, in: bubbleArea(geometry))
             finger.phase = .choosing(bubble)
             finger.choosingFrom = (finger.lastPoint.x, bubble.selected ?? 0)
+            finger.pointsBeforeBubble = finger.points.count
             showBubble(bubble, for: finger)
             show(.haptic(.tick))
         }

@@ -30,8 +30,12 @@ final class TouchRig: TouchEngineDelegate {
     var onEvent: ((KeyEvent) -> Void)?
     private var ids = 0
 
-    init(_ layout: KeyboardLayout = GermanLayouts.letters(), width: CGFloat = 390) {
-        size = CGSize(width: width, height: 216)
+    convenience init(_ layout: KeyboardLayout = GermanLayouts.letters(), width: CGFloat) {
+        self.init(layout, size: CGSize(width: width, height: 216))
+    }
+
+    init(_ layout: KeyboardLayout = GermanLayouts.letters(), size: CGSize = CGSize(width: 390, height: 216)) {
+        self.size = size
         engine = TouchEngine(clock: clock)
         engine.headroom = 44
         engine.delegate = self

@@ -33,9 +33,11 @@ final class TypingBenchmark: XCTestCase {
     /// Typed without a miss: what still changes are false corrections.
     func testFalseCorrections() throws {
         let de = try pack(.german), en = try pack(.english)
-        XCTAssertGreaterThan(try report("de without a miss", TypingReplay.cleanLines("de_dev_sentences", limit: 1000), [de]).right, 0.997)
-        XCTAssertGreaterThan(try report("de without a miss, both packs", TypingReplay.cleanLines("de_dev_sentences", limit: 1000), [de, en]).right, 0.997)
-        XCTAssertGreaterThan(try report("en without a miss, both packs", TypingReplay.cleanLines("en_dev_sentences", limit: 1000), [en, de]).right, 0.997)
+        let german = TypingReplay.cleanLines("de_dev_sentences", limit: 1000), english = TypingReplay.cleanLines("en_dev_sentences", limit: 1000)
+        for (name, lines, packs) in [("de", german, [de]), ("de, both packs", german, [de, en]), ("en, both packs", english, [en, de])] {
+            let score = try report("\(name), without a miss", lines, packs)
+            XCTAssertGreaterThan(score.right, 0.997)
+        }
     }
 
     func testLatency() throws {

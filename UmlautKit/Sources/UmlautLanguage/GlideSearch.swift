@@ -6,13 +6,21 @@ import Foundation
 /// A word is explained by giving each of its letters a sample of the path, in order. For every
 /// prefix the search keeps one row: the least cost with the last letter at sample t (the cost of
 /// that letter's own key left out, because a last letter is judged differently).
+///
+/// Two things aren't in the trie as such: compounds nobody listed, whose parts are looked up one
+/// after the other, and ä, ö and ü glided over a, o and u, as people do who grew up without the keys.
 struct GlideSearch: ~Copyable {
     struct Hit {
         var score: Float
         var id: Int32
         /// Index of the pack, or −1 for a personal word (`id` is its index).
         var source: Int32
+        /// Of a compound: index of the part before `id`, else −1.
+        var part: Int32 = -1
     }
+
+    /// First part of a compound.
+    struct Part { var previous: Int32, modifier: Int32 }
 
     private struct Node {
         var node: UInt32
@@ -23,14 +31,19 @@ struct GlideSearch: ~Copyable {
         var window: Row
         /// Best score a word below can reach.
         var bound: Float
+        /// What the parts before it and umlauts on other keys cost.
+        var extra: Float = 0
+        var part: Int32 = -1
     }
 
     private let g: GlideTables
     private let keep: Int
     private let window: Float
     private(set) var hits: [Hit] = []
+    private(set) var parts: [Part] = []
     /// What a word has to beat.
     private(set) var threshold: Float = -.infinity
+    private(set) var floor: Float = -.infinity
     /// Nodes the current walk may still visit.
     private var budget = 0
 
@@ -38,18 +51,30 @@ struct GlideSearch: ~Copyable {
     private let rows: UnsafeMutablePointer<Float>
     private let nodes: UnsafeMutablePointer<Node>
     private var rowTop = 0, nodeTop = 0
+    /// Where a word may go on as a compound, at most `jointCount` of them, and their rows.
+    private var joints: [Node] = []
+    private let jointRows: UnsafeMutablePointer<Float>
+    private static let jointCount = 48
+    /// Compounds are wanted from this walk, and what follows the first part at best.
+    private var joins = false
+    private var bestEnding = -Float.infinity
     private let unsuggested: Float
+    private let firstGap: Float, gapStep: Float, lastGap: Float, lastResort: Int
+    private let baseKey: Float
+    private let compoundJoint: Float
     private let minKeys: Int
 
     init(_ g: GlideTables, keep: Int, minKeys: Int, parameters p: GlideDecoder.Parameters) {
         self.g = g; self.keep = keep; self.minKeys = minKeys
-        window = p.window; unsuggested = p.unsuggestedPenalty
+        window = p.window; unsuggested = p.unsuggestedPenalty; baseKey = p.baseKey; compoundJoint = p.compoundJoint
+        firstGap = p.firstGap; gapStep = p.gapStep; lastGap = p.lastGap; lastResort = p.lastResort
         rows = UnsafeMutableRawPointer.allocate(byteCount: Self.rowCount * g.stride * 4, alignment: 32).bindMemory(to: Float.self, capacity: Self.rowCount * g.stride)
         nodes = .allocate(capacity: Self.nodeCount)
+        jointRows = UnsafeMutableRawPointer.allocate(byteCount: Self.jointCount * g.stride * 4, alignment: 32).bindMemory(to: Float.self, capacity: Self.jointCount * g.stride)
         hits.reserveCapacity(keep + 1)
     }
 
-    deinit { rows.deallocate(); nodes.deallocate() }
+    deinit { rows.deallocate(); nodes.deallocate(); jointRows.deallocate() }
 
     // MARK: Precision
 
@@ -63,14 +88,44 @@ struct GlideSearch: ~Copyable {
 
     // MARK: Results
 
-    private mutating func record(_ id: Int32, _ source: Int32, _ score: Float) {
+    private mutating func record(_ id: Int32, _ source: Int32, _ score: Float, part: Int32 = -1) {
         guard score > threshold else { return }
-        for i in hits.indices where hits[i].id == id && hits[i].source == source { return }
+        if let i = hits.firstIndex(where: { $0.id == id && $0.source == source && isSame($0.part, part) }) {
+            guard score > hits[i].score else { return }
+            hits.remove(at: i)
+        }
         var i = hits.count
         while i > 0, hits[i - 1].score < score { i -= 1 }
-        hits.insert(Hit(score: score, id: id, source: source), at: i)
+        hits.insert(Hit(score: score, id: id, source: source, part: part), at: i)
         if hits.count > keep { hits.removeLast() }
-        threshold = max(hits[0].score - window, hits.count == keep ? hits[keep - 1].score : -.infinity)
+        threshold = max(floor, hits[0].score - window, hits.count == keep ? hits[keep - 1].score : -.infinity)
+    }
+
+    /// Every walk numbers the parts it comes by anew.
+    private func isSame(_ a: Int32, _ b: Int32) -> Bool {
+        var a = a, b = b
+        while a != b {
+            guard a >= 0, b >= 0, parts[Int(a)].modifier == parts[Int(b)].modifier else { return false }
+            a = parts[Int(a)].previous; b = parts[Int(b)].previous
+        }
+        return true
+    }
+
+    /// From now on only words that score better than this count.
+    private mutating func lower(to bar: Float) {
+        floor = bar
+        threshold = max(bar, hits.first.map { $0.score - window } ?? -.infinity)
+    }
+
+    /// A word of the pack, compounds put together as nouns.
+    func text(_ hit: Hit, in pack: LanguagePack) -> String {
+        guard hit.part >= 0 else { return pack.word(hit.id) }
+        var text = pack.word(hit.id).lowercased(), part = hit.part
+        while part >= 0 {
+            text = pack.modifier(Int(parts[Int(part)].modifier)) + text
+            part = parts[Int(part)].previous
+        }
+        return text.prefix(1).uppercased() + text.dropFirst()
     }
 
     // MARK: Rows
@@ -160,24 +215,73 @@ struct GlideSearch: ~Copyable {
         return min(min(least.x, least.y), min(least.z, least.w))
     }
 
+    // MARK: Search
+
+    /// Fills `hits` from all packs and the user's own words.
+    ///
+    /// How well the right word fits isn't known beforehand, and a bar that is too low costs a walk
+    /// through half the dictionary. So the bar starts high and comes down until something passes.
+    mutating func run(_ packs: [LanguagePack], _ contexts: [GlideContext], personal: [GlideWord], compounds: Bool, nodes: Int) {
+        // Not even the likeliest word on a perfect path does better.
+        let top = (contexts.map(\.weight).max() ?? 0) + likelihood(g.best)
+        budget = nodes
+        for gap in stride(from: firstGap, to: lastGap, by: gapStep) where hits.isEmpty && budget > 0 {
+            lower(to: top - gap)
+            walk(packs, contexts, compounds)
+        }
+        if hits.isEmpty {
+            // A scribble. Whatever a short look finds first is better than nothing.
+            budget = lastResort
+            lower(to: -.infinity)
+            walk(packs, contexts, compounds)
+        }
+        let isDone = hits.isEmpty || hits[0].score - window >= floor
+        if !isDone { lower(to: hits[0].score - window) }
+        for i in packs.indices { followers(packs[i], contexts[i], source: Int32(i)) }
+        self.personal(personal)
+        // The runners-up were below the bar still.
+        if !isDone, budget > 0 { walk(packs, contexts, compounds) }
+    }
+
+    private mutating func walk(_ packs: [LanguagePack], _ contexts: [GlideContext], _ compounds: Bool) {
+        // A language that has nothing for the path searches long; that must cost neither the others
+        // their turn nor the next look everything.
+        let share = budget / (packs.count + 1)
+        var left = budget
+        for i in packs.indices {
+            budget = share
+            walk(packs[i], contexts[i], source: Int32(i), compounds: compounds)
+            left -= share - budget
+        }
+        budget = left
+    }
+
     // MARK: Trie
 
     /// Every word of the pack that is no likelier in this context than on its own, and those
-    /// likelier ones that come along the way; at most `nodes` steps, the most promising first.
-    mutating func walk(_ pack: LanguagePack, _ context: GlideContext, source: Int32, nodes: Int) {
-        rowTop = 0; nodeTop = 0; budget = nodes
+    /// likelier ones that come along the way, the most promising first.
+    private mutating func walk(_ pack: LanguagePack, _ context: GlideContext, source: Int32, compounds wanted: Bool) {
+        rowTop = 0; nodeTop = 0
+        joints.removeAll(keepingCapacity: true)
+        joins = wanted && pack.modifierCount > 0
+        bestEnding = joins ? pack.bestHead(below: LanguagePack.root) - compoundJoint : -.infinity
         let base = context.weight + context.model.backoff
-        let count = nodeTop
         pack.forEachChild(of: LanguagePack.root) { code, node in
-            guard g.startMask & (1 << UInt32(code)) != 0 else { return }
-            let key = Int(g.rowOfCode[Int(code)]), out = rows + rowTop * g.stride
-            let bound = base + pack.bestLogProb(below: node)
-            let r = start(key, into: out, slack: cost(for: threshold - bound))
-            guard !r.isEmpty else { return }
-            push(Node(node: node, row: Int32(rowTop), code: code, key: UInt8(key), keys: 1, window: r, bound: bound + likelihood(r.least)), above: count)
-            rowTop += 1
+            let bound = base + max(pack.bestLogProb(below: node), pack.bestModifier(below: node) + bestEnding)
+            begin(code, node, key: g.startMask & (1 << UInt32(code)) != 0 ? g.rowOfCode[Int(code)] : -1, bound: bound, extra: 0)
+            let other = g.rowOfBase[Int(code)]
+            if other >= 0, g.startMask & g.bitOfRow(other) != 0 { begin(code, node, key: other, bound: bound, extra: -baseKey) }
         }
-        visit(from: count, pack, context, source: source, base: base)
+        visit(from: 0, pack, context, source: source, base: base)
+        if joins { compounds(pack, context, source: source, base: base) }
+    }
+
+    private mutating func begin(_ code: UInt8, _ node: UInt32, key: Int8, bound: Float, extra: Float) {
+        guard key >= 0 else { return }
+        let r = start(Int(key), into: rows + rowTop * g.stride, slack: cost(for: threshold - bound - extra))
+        guard !r.isEmpty else { return }
+        push(Node(node: node, row: Int32(rowTop), code: code, key: UInt8(key), keys: 1, window: r, bound: bound + extra + likelihood(r.least), extra: extra), above: 0)
+        rowTop += 1
     }
 
     @inline(__always)
@@ -194,93 +298,181 @@ struct GlideSearch: ~Copyable {
             let n = nodes[i]
             guard n.bound > threshold, budget > 0 else { break }
             budget -= 1
-            let row = rows + Int(n.row) * g.stride, a = Int(n.key)
 
-            if n.keys >= minKeys, g.endMask & (1 << UInt32(n.code)) != 0, pack.hasTerminals(n.node) {
-                let cost = finish(row, n.window, key: a), fit = likelihood(cost)
-                if cost < GlideTables.unreachable / 2, context.weight + fit > threshold {
+            var modifier: Int32 = -1
+            if pack.hasTerminals(n.node) {
+                var fit = -Float.infinity
+                if n.keys >= minKeys, g.endMask & g.bitOfRow(Int8(n.key)) != 0 {
+                    let cost = finish(rows + Int(n.row) * g.stride, n.window, key: Int(n.key))
+                    if cost < GlideTables.unreachable / 2 { fit = likelihood(cost) + n.extra }
+                }
+                let isWorthIt = context.weight + fit > threshold
+                if isWorthIt || joins {
                     pack.forEachTerminal(of: n.node) {
-                        if case .word(let id, alias: false) = $0 {
-                            var score = context.logProb(id, pack) + fit
-                            if pack.flags(id).contains(.unsuggested) { score -= unsuggested }
-                            record(id, source, score)
+                        switch $0 {
+                        case .word(let id, alias: false) where isWorthIt:
+                            let flags = pack.flags(id)
+                            if n.part < 0 {
+                                record(id, source, context.logProb(id, pack) + fit - (flags.contains(.unsuggested) ? unsuggested : 0))
+                            } else if flags.contains(.compoundHead), !flags.contains(.unsuggested) {
+                                record(id, source, base + pack.logProb(id) + fit, part: n.part)
+                            }
+                        // ß lies on the s key: "Reis" and "reiß" end here together.
+                        case .modifier(let index) where modifier < 0 || pack.modifierProb[index] > pack.modifierProb[Int(modifier)]:
+                            modifier = Int32(index)
+                        default: break
                         }
                     }
                 }
             }
+            if joins, modifier >= 0 { join(n, modifier, pack, base: base) }
 
-            guard nodeTop + 29 < Self.nodeCount, rowTop + 29 < Self.rowCount else { continue }
             let children = nodeTop
-            // What the word costs up to its next letter at the least.
-            let soFar = leave(row, n.window, a: a)
-            var mask = pack.nodeMask[Int(n.node)]
-            let reachable = g.maskFrom[min(g.n - 1, n.window.from * 4)]
-            var child = pack.nodeChild[Int(n.node)]
-            while mask != 0 {
-                let code = UInt8(truncatingIfNeeded: mask.trailingZeroBitCount), node = child
-                mask &= mask &- 1
-                child &+= 1
-                guard reachable & (1 << UInt32(code)) != 0 else { continue }
-                let bound = base + pack.bestLogProb(below: node)
-                let slack = cost(for: threshold - bound)
-                guard n.window.least < slack else { continue }
-                if code == n.code {
-                    // A double letter: the finger stays where it is.
-                    push(Node(node: node, row: n.row, code: code, key: n.key, keys: n.keys, window: n.window, bound: bound + likelihood(n.window.least)), above: children)
-                    continue
-                }
-                let b = Int(g.rowOfCode[Int(code)])
-                guard soFar + g.restFrom[b * g.stride / 4 + n.window.from] < slack else { continue }
-                let r = advance(row, n.window, a: a, b: b, into: rows + rowTop * g.stride, slack: slack)
-                guard !r.isEmpty else { continue }
-                push(Node(node: node, row: Int32(rowTop), code: code, key: UInt8(b), keys: n.keys + 1, window: r, bound: bound + likelihood(r.least)), above: children)
-                rowTop += 1
-            }
+            expand(n, from: rows + Int(n.row) * g.stride, into: n.node, pack, base: base, above: children)
             if nodeTop > children { visit(from: children, pack, context, source: source, base: base) }
             nodeTop = children
             rowTop = rowFloor
         }
     }
 
+    /// Three parts are the most a compound has.
+    @inline(__always) private func mayGoOn(_ n: Node) -> Bool { n.part < 0 || parts[Int(n.part)].previous < 0 }
+
+    /// Notes that `n` may be the first part of a compound, or the second one.
+    private mutating func join(_ n: Node, _ modifier: Int32, _ pack: LanguagePack, base: Float) {
+        guard mayGoOn(n) else { return }
+        var joint = n
+        joint.extra += pack.modifierProb[Int(modifier)] - compoundJoint
+        joint.bound = base + n.extra + pack.modifierProb[Int(modifier)] + bestEnding + likelihood(n.window.least)
+        guard joint.bound > threshold else { return }
+        var slot = joints.count
+        if slot == Self.jointCount {
+            slot = joints.indices.min { joints[$0].bound < joints[$1].bound }!
+            guard joints[slot].bound < joint.bound else { return }
+        } else {
+            joints.append(joint)
+        }
+        parts.append(Part(previous: n.part, modifier: modifier))
+        joint.part = Int32(parts.count - 1); joint.row = Int32(slot)
+        joints[slot] = joint
+        (jointRows + slot * g.stride).update(from: rows + Int(n.row) * g.stride, count: g.stride)
+    }
+
+    /// Compounds of the parts the walk came by, once it is known what they have to beat.
+    private mutating func compounds(_ pack: LanguagePack, _ context: GlideContext, source: Int32, base: Float) {
+        while budget > 0, let i = joints.indices.max(by: { joints[$0].bound < joints[$1].bound }), joints[i].bound > threshold {
+            var joint = joints[i]
+            joints[i].bound = -.infinity
+            // A longer first part may take its place while its heads are tried.
+            rows.update(from: jointRows + Int(joint.row) * g.stride, count: g.stride)
+            joint.row = 0
+            rowTop = 1; nodeTop = 0
+            expand(joint, from: rows, into: LanguagePack.root, pack, base: base, above: 0)
+            visit(from: 0, pack, context, source: source, base: base)
+        }
+    }
+
+    /// Everything that may follow `n`: the children of `parent`, which is its own node, or the root
+    /// once it was the first part of a compound.
+    @inline(__always)
+    private mutating func expand(_ n: Node, from row: UnsafePointer<Float>, into parent: UInt32, _ pack: LanguagePack, base: Float, above children: Int) {
+        guard nodeTop + 32 < Self.nodeCount, rowTop + 32 < Self.rowCount else { return }
+        // What the word costs up to its next letter at the least.
+        let soFar = leave(row, n.window, a: Int(n.key))
+        let reachable = g.maskFrom[min(g.n - 1, n.window.from * 4)], worthwhile = reachable | g.umlautsOnBase
+        let start = base + n.extra, mayJoin = joins && mayGoOn(n)
+        var mask = pack.nodeMask[Int(parent)], child = pack.nodeChild[Int(parent)]
+        while mask != 0 {
+            let code = UInt8(truncatingIfNeeded: mask.trailingZeroBitCount), bit = mask & (0 &- mask), node = child
+            mask &= mask &- 1
+            child &+= 1
+            guard worthwhile & bit != 0 else { continue }
+            var best = n.part < 0 ? pack.bestLogProb(below: node) : pack.bestHead(below: node)
+            if mayJoin { best = max(best, pack.bestModifier(below: node) + bestEnding) }
+            let bound = start + best
+            guard bound > -.infinity else { continue }
+            if reachable & bit != 0 {
+                follow(n, row, soFar, code, node, key: g.rowOfCode[Int(code)], bound: bound, extra: n.extra, above: children)
+            }
+            if g.umlautsOnBase & bit != 0, case let other = g.rowOfBase[Int(code)], reachable & g.bitOfRow(other) != 0 {
+                follow(n, row, soFar, code, node, key: other, bound: bound - baseKey, extra: n.extra - baseKey, above: children)
+            }
+        }
+    }
+
+    @inline(__always)
+    private mutating func follow(_ n: Node, _ row: UnsafePointer<Float>, _ soFar: Float, _ code: UInt8, _ node: UInt32, key: Int8,
+                                 bound: Float, extra: Float, above children: Int) {
+        let slack = cost(for: threshold - bound), b = Int(key)
+        guard n.window.least < slack else { return }
+        var next = Node(node: node, row: n.row, code: code, key: UInt8(key), keys: n.keys, window: n.window, bound: bound, extra: extra, part: n.part)
+        // A double letter: the finger stays where it is.
+        if key != Int8(n.key) {
+            guard soFar + g.restFrom[b * g.stride / 4 + n.window.from] < slack else { return }
+            next.window = advance(row, n.window, a: Int(n.key), b: b, into: rows + rowTop * g.stride, slack: slack)
+            guard !next.window.isEmpty else { return }
+            next.row = Int32(rowTop); next.keys += 1
+            rowTop += 1
+        }
+        next.bound += likelihood(next.window.least)
+        push(next, above: children)
+    }
+
     // MARK: Single words
 
+    /// Log-likelihood of one word, umlauts on their own keys or all on those of their base letters;
+    /// nil when it isn't above `least`.
+    private func fit(_ codes: UnsafeBufferPointer<UInt8>, least: Float) -> Float? {
+        var best: Float?
+        if let own = cost(codes, slack: cost(for: least), onBaseKeys: false) { best = likelihood(own) }
+        guard g.umlautsOnBase != 0 else { return best }
+        var umlauts = 0
+        for c in codes where g.umlautsOnBase & (1 << UInt32(c)) != 0 { umlauts += 1 }
+        guard umlauts > 0 else { return best }
+        let extra = baseKey * Float(umlauts)
+        if let other = cost(codes, slack: cost(for: least + extra), onBaseKeys: true) { best = max(best ?? -.infinity, likelihood(other) - extra) }
+        return best
+    }
+
     /// Cost of one word, nil once it can't stay under `slack`.
-    private func cost(_ codes: UnsafeBufferPointer<UInt8>, slack: Float) -> Float? {
-        guard let head = codes.first, let tail = codes.last,
-              g.startMask & (1 << UInt32(head)) != 0, g.endMask & (1 << UInt32(tail)) != 0 else { return nil }
-        for c in codes where g.codeMask & (1 << UInt32(c)) == 0 { return nil }
-        var key = Int(g.rowOfCode[Int(head)]), code = head, keys = 1
-        var row = rows + (Self.rowCount - 1) * g.stride, spare = rows + (Self.rowCount - 2) * g.stride
-        var r = start(key, into: row, slack: slack)
-        for c in codes where c != code {
+    private func cost(_ codes: UnsafeBufferPointer<UInt8>, slack: Float, onBaseKeys: Bool) -> Float? {
+        guard let first = codes.first, let last = codes.last else { return nil }
+        let head = g.row(of: first, onBaseKeys), tail = g.row(of: last, onBaseKeys)
+        guard head >= 0, tail >= 0, g.startMask & g.bitOfRow(head) != 0, g.endMask & g.bitOfRow(tail) != 0 else { return nil }
+        for c in codes where g.row(of: c, onBaseKeys) < 0 { return nil }
+        var key = Int(head), keys = 1
+        var current = rows + (Self.rowCount - 1) * g.stride, spare = rows + (Self.rowCount - 2) * g.stride
+        var r = start(key, into: current, slack: slack)
+        for c in codes {
+            let b = Int(g.row(of: c, onBaseKeys))
+            guard b != key else { continue }
             guard !r.isEmpty else { return nil }
-            let b = Int(g.rowOfCode[Int(c)])
-            r = advance(row, r, a: key, b: b, into: spare, slack: slack)
-            swap(&row, &spare)
-            key = b; code = c; keys += 1
+            r = advance(current, r, a: key, b: b, into: spare, slack: slack)
+            swap(&current, &spare)
+            key = b; keys += 1
         }
         guard !r.isEmpty, keys >= minKeys else { return nil }
-        let v = finish(row, r, key: key)
+        let v = finish(current, r, key: key)
         return v <= slack ? v : nil
     }
 
     /// Words the context makes likelier than they are on their own: the walk may have cut them off.
-    mutating func followers(_ pack: LanguagePack, _ context: GlideContext, source: Int32) {
+    private mutating func followers(_ pack: LanguagePack, _ context: GlideContext, source: Int32) {
         let best = context.weight + likelihood(g.best)
         pack.forEachSuccessor(in: context.model) { id, logProb in
             guard best + logProb > threshold, id >= ReservedWord.firstWord,
-                  let cost = cost(pack.letterCodes(id), slack: cost(for: threshold - context.weight - logProb)) else { return }
-            var score = context.logProb(id, pack) + likelihood(cost)
+                  let fit = fit(pack.letterCodes(id), least: threshold - context.weight - logProb) else { return }
+            var score = context.logProb(id, pack) + fit
             if pack.flags(id).contains(.unsuggested) { score -= unsuggested }
             record(id, source, score)
         }
     }
 
-    mutating func personal(_ words: [GlideWord]) {
+    private mutating func personal(_ words: [GlideWord]) {
         let best = likelihood(g.best)
         for (i, w) in words.enumerated() where w.logProb + best > threshold {
             w.codes.withUnsafeBufferPointer {
-                if let cost = cost($0, slack: cost(for: threshold - w.logProb)) { record(Int32(i), -1, w.logProb + likelihood(cost)) }
+                if let fit = fit($0, least: threshold - w.logProb) { record(Int32(i), -1, w.logProb + fit) }
             }
         }
     }

@@ -28,6 +28,8 @@ public final class LanguagePack: @unchecked Sendable {
     let nodeTerminal: UnsafePointer<UInt32>
     let nodeBest: UnsafePointer<UInt8>
     let nodeMass: UnsafePointer<UInt8>
+    private let nodeHead: UnsafePointer<UInt8>
+    private let nodeModifier: UnsafePointer<UInt8>?
     let terminals: UnsafePointer<UInt32>
     let modifierProb: UnsafePointer<Float>
     private let modifierOffsets: UnsafePointer<UInt32>
@@ -85,6 +87,9 @@ public final class LanguagePack: @unchecked Sendable {
         nodeTerminal = try section(.nodeTerminal, UInt32.self, count: nodeCount)
         nodeBest = try section(.nodeBest, UInt8.self, count: nodeCount)
         nodeMass = try section(.nodeMass, UInt8.self, count: nodeCount)
+        // Files from before they were there can still be read; glides find fewer compounds then.
+        nodeHead = (try? section(.nodeHead, UInt8.self, count: nodeCount)) ?? nodeBest
+        nodeModifier = try? section(.nodeModifier, UInt8.self, count: nodeCount)
         terminals = try section(.terminals, UInt32.self, count: terminalCount)
         modifierProb = try section(.modifierProb, Float.self, count: modifierCount)
         modifierOffsets = try section(.modifierOffsets, UInt32.self, count: modifierCount + 1)
@@ -182,6 +187,18 @@ public final class LanguagePack: @unchecked Sendable {
 
     /// Highest unigram log-probability of any word below the node (the bound for completions).
     @inline(__always) func bestLogProb(below node: UInt32) -> Float { PackFormat.dequantize(nodeBest[Int(node)]) }
+
+    /// The same for words that may end a compound; −∞ without any.
+    @inline(__always) func bestHead(below node: UInt32) -> Float {
+        let q = nodeHead[Int(node)]
+        return q == PackFormat.none ? -.infinity : PackFormat.dequantize(q)
+    }
+
+    /// The same for first parts of compounds.
+    @inline(__always) func bestModifier(below node: UInt32) -> Float {
+        guard let q = nodeModifier?[Int(node)], q != PackFormat.none else { return -.infinity }
+        return PackFormat.dequantize(q)
+    }
 
     /// Log of the summed probability of all words below the node, the node's own included.
     @inline(__always) func logMass(below node: UInt32) -> Float { PackFormat.dequantize(nodeMass[Int(node)]) }

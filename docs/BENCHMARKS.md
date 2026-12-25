@@ -19,6 +19,41 @@ suggestions or goes back.
 Both ran on iOS 27.2 with nothing learned yet. A person who uses either for months teaches it words;
 that is not in here.
 
+## The same touches on Gboard, HeliBoard and FUTO
+
+Keyboards from the App Store can't be installed in the iPhone simulator, so their Android versions
+type instead, in an emulator with Android 17: Gboard 18.0.3, HeliBoard 4.2 and FUTO Keyboard 0.1.30,
+all with the German layout with umlaut keys, at their defaults and with nothing learned yet.
+`Tools/bench/android` injects the touches of the table above, moved to each keyboard's key centres.
+
+| Words right | Umlaut | Gboard | HeliBoard | FUTO | Apple |
+| --- | --- | --- | --- | --- | --- |
+| clean | 98.5 % | 94.7 % | 93.2 % | 93.2 % | 94.4 % |
+| normal | 97.2 % | 94.1 % | 81.9 % | 82.8 % | 90.9 % |
+| sloppy | 93.4 % | 91.2 % | 64.6 % | 66.0 % | 82.1 % |
+
+| Sentences perfect | Umlaut | Gboard | HeliBoard | FUTO | Apple |
+| --- | --- | --- | --- | --- | --- |
+| clean | 90 % | 67 % | 64 % | 64 % | 69 % |
+| normal | 85 % | 66 % | 36 % | 35 % | 58 % |
+| sloppy | 67 % | 54 % | 12 % | 13 % | 33 % |
+
+The touches are simulated, and Umlaut's weights were tuned on other sentences typed by the same
+simulated hand.
+
+Glides come from people: 116 whole sentences (1,096 words) of the open data set at swipe.futo.org,
+none left out for being hard, from sessions Umlaut wasn't tuned on. They read like an encyclopedia,
+full of names and long compounds. HeliBoard can't glide without a library of Google's.
+
+| Glides of people | Umlaut | Gboard | FUTO |
+| --- | --- | --- | --- |
+| words right | 86.0 % | 83.5 % | 79.5 % |
+| sentences perfect | 28 % | 22 % | 16 % |
+
+What this doesn't show: Gboard for the iPhone is another program than Gboard for Android and may do
+better or worse. SwiftKey is missing, because it only comes with a store account. Umlaut's glides ran
+through the touch engine, the decoder and the text session (`typebench`), not over a screen.
+
 ## Against version 1
 
 `typebench` replays about 10,600 German and 11,000 English words per row without a screen: hit test,
@@ -53,20 +88,25 @@ The extension uses 32 to 37 MB in the simulator while typing; the word lists are
 
 ## Glides
 
-Top suggestion right, for glides of people (sessions of the open data set at swipe.futo.org that were
-not tuned on) and for simulated ones in running text:
+Top suggestion right, for glides of people (words the dictionary has, from sessions of the open data
+set at swipe.futo.org that were not tuned on) and for simulated ones in running text:
 
 | | Version 1 | Version 2 |
 | --- | --- | --- |
 | people, German words | 83.5 % | 93.7 % |
 | people, English words | 85.2 % | 93.9 % |
-| simulated text, German | 96.2 % | 97.8 % |
-| simulated text, German, sloppy | 89.0 % | 95.0 % |
-| simulated text, English | 94.9 % | 97.7 % |
+| simulated text, German | 96.2 % | 98.0 % |
+| simulated text, German, sloppy | 89.0 % | 95.3 % |
+| simulated text, English | 94.9 % | 97.5 % |
 | simulated text, English, sloppy | 87.8 % | 94.8 % |
 
-Several words in one glide over the space bar: the whole phrase is right in 90 % of simulated glides.
-A glide takes 0.1 to 0.3 ms to decode, a phrase 2 to 3 ms.
+Counting every German word, also those no dictionary lists, 90.5 % of 2,376 glides are right. It was
+87.6 % before compounds were put together from their parts and ä, ö and ü could be glided over a, o
+and u.
+
+Several words in one glide over the space bar: the whole phrase is right in 90 % of simulated German
+glides and 89 % of English ones. A glide takes 0.1 to 0.4 ms to decode, a phrase about 4 ms, the
+slowest about 10 ms.
 
 ## Run it
 
@@ -76,8 +116,16 @@ cd UmlautKit && swift build -c release --product typebench
 .build/release/typebench touches.tsv typed.tsv ../Umlaut/LanguagePacks/de.umlp
 python3 ../Tools/bench/score.py typed.tsv
 
+# glides of people: x,y,ms per point, see the script
+python3 ../Tools/bench/glides.py <swipe-5 folder> ../Tools/bench/android/keys/umlaut.keys test-glides
+.build/release/typebench test-glides glided.tsv ../Umlaut/LanguagePacks/de.umlp
+
 # on the screen: write /tmp/keyboard-bench/<name>.taps with Tools/bench/make_ui_taps.py, then
 xcodebuild test … -only-testing:UmlautUITests/KeyboardComparisonUITests
+
+# on an Android keyboard, with the same .taps files
+Tools/bench/android/build.sh && adb install Tools/bench/android/out/typer.apk
+Tools/bench/android/run.sh emulator-5554 gboard a-normal
 ```
 
 `Tools/bench/make_taps.py` makes the touches from a list of sentences. The sentences come from
