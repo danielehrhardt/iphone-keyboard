@@ -111,6 +111,9 @@ public protocol TypingEngine: AnyObject {
     /// Words for a glide, best first; empty when the path spells nothing. A path that dips into the
     /// space bar gives several words in one candidate, separated by spaces.
     func glide(_ path: [CGPoint], times: [TimeInterval]?, context: TypingContext, limit: Int) -> [Candidate]
+    /// The same where the word before may still turn out to be another one: a context for each of its
+    /// readings, best first, with their log-probabilities. `index` is the one that fits.
+    func glide(_ path: [CGPoint], times: [TimeInterval]?, after contexts: [(context: TypingContext, logProb: Float)], limit: Int) -> (index: Int, candidates: [Candidate])
 
     /// The user left `word` in the text (typed, corrected, picked or glided).
     func commit(_ word: String, after context: TypingContext)
@@ -121,4 +124,7 @@ public protocol TypingEngine: AnyObject {
 extension TypingEngine {
     public func endWord(withSpaceAt point: CGPoint) {}
     public func mayHaveMissed(_ miss: Miss) {}
+    public func glide(_ path: [CGPoint], times: [TimeInterval]?, after contexts: [(context: TypingContext, logProb: Float)], limit: Int) -> (index: Int, candidates: [Candidate]) {
+        (0, contexts.first.map { glide(path, times: times, context: $0.context, limit: limit) } ?? [])
+    }
 }

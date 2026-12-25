@@ -62,6 +62,9 @@ final class ScriptedEngine: TypingEngine {
     var completions: [String: [String]] = [:]
     var next: [String] = ["und", "ist", "das"]
     var glides: [[String]] = []
+    /// Which reading of the word before each glide decides for, where it gets a choice.
+    var secondThoughts: [Int] = []
+    private(set) var choices: [[String]] = []
 
     private(set) var word = ""
     private(set) var context = TypingContext()
@@ -91,6 +94,11 @@ final class ScriptedEngine: TypingEngine {
         self.context = context
         guard !glides.isEmpty else { return [] }
         return glides.removeFirst().prefix(limit).map { Candidate($0) }
+    }
+    func glide(_ path: [CGPoint], times: [TimeInterval]?, after contexts: [(context: TypingContext, logProb: Float)], limit: Int) -> (index: Int, candidates: [Candidate]) {
+        choices.append(contexts.map { $0.context.words.last ?? "" })
+        let index = contexts.count > 1 && !secondThoughts.isEmpty ? secondThoughts.removeFirst() : 0
+        return (index, glide(path, times: times, context: contexts[index].context, limit: limit))
     }
     func commit(_ word: String, after context: TypingContext) { committed.append(word); contexts.append(context.words) }
     func rejectCorrection(of typed: String) { rejected.append(typed) }

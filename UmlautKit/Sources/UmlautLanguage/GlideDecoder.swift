@@ -96,6 +96,8 @@ public final class GlideDecoder: Sendable {
         /// Log-odds of a space per share of the bar's height, and the depth where they are even.
         var dipSlope: Float = 12
         var evenDip: Float = 0.3
+        /// How much better another reading of the word before has to be to take its place.
+        var secondThought: Float = 0.25
         /// Readings of the words so far that the next word is tried with.
         var beam = 3
         /// More than anybody glides in one go: a scribble is cut at its deepest dips.
@@ -127,27 +129,42 @@ public final class GlideDecoder: Sendable {
     /// spaces in `text`. Without, everything is one word.
     public func glide(_ path: [CGPoint], times: [TimeInterval]?, keyMap: KeyMap, context: TypingContext, limit: Int,
                       spaceBar: CGRect? = nil) -> [Candidate] {
-        guard limit > 0, path.count > 1 else { return [] }
+        glide(path, times: times, keyMap: keyMap, after: [(context, 0)], limit: limit, spaceBar: spaceBar).candidates
+    }
+
+    /// The same where the word before is still open: one context for each of its readings, with their
+    /// log-probabilities. `index` is the one that makes the most sense with this glide.
+    public func glide(_ path: [CGPoint], times: [TimeInterval]?, keyMap: KeyMap, after contexts: [(context: TypingContext, logProb: Float)],
+                      limit: Int, spaceBar: CGRect? = nil) -> (index: Int, candidates: [Candidate]) {
+        guard limit > 0, path.count > 1 else { return (0, []) }
         let p = parameters
         let glide = Glide(path, times: times?.count == path.count ? times : nil, keyMap: keyMap, minSpacing: p.minPointSpacing)
-        let request = Request(context: context, limit: limit, weights: languageWeights(), personal: personal?.glideWords ?? [])
-
-        var readings: [Reading] = []
+        let weights = languageWeights(), words = personal?.glideWords ?? []
         var dips = spaceBar.map { glide.dips(into: $0, deeperThan: p.minDip) } ?? []
         if dips.count >= p.maxWords { dips = dips.sorted { $0.depth > $1.depth }.prefix(p.maxWords - 1).sorted { $0.index < $1.index } }
-        if dips.isEmpty {
-            readings = decode(glide, cuts: [], request)
-        } else {
-            let odds = dips.map { p.dipSlope * (Float($0.depth) - p.evenDip) }
-            readings = decode(glide, cuts: dips.map(\.index), request, bonus: odds.reduce(0, +))
-            let sure = dips.filter { $0.depth >= p.sureDip }
+        let odds = dips.map { p.dipSlope * (Float($0.depth) - p.evenDip) }, sure = dips.filter { $0.depth >= p.sureDip }
+
+        func sum(_ readings: [Reading]) -> Float? {
+            readings.first.map { first in first.score + log(readings.reduce(0) { $0 + exp($1.score - first.score) }) }
+        }
+        var best: (index: Int, readings: [Reading], request: Request)?, most = -Float.infinity
+        var open = contexts.enumerated().map { ($0.offset, Request(context: $0.element.context, limit: limit, weights: weights, personal: words)) }
+        // The first word of several tells enough about the one before.
+        if open.count > 1, let end = (sure.first ?? dips.first)?.index {
+            let odds = open.map { (sum(decode(glide, cuts: [end], $0.1, words: 1)) ?? -.infinity) + contexts[$0.0].logProb - ($0.0 > 0 ? p.secondThought : 0) }
+            open = [open[odds.indices.max { odds[$0] < odds[$1] }!]]
+        }
+        for (index, request) in open {
+            var readings = decode(glide, cuts: dips.map(\.index), request, bonus: odds.reduce(0, +))
             if sure.count < dips.count {
                 let bonus = zip(dips, odds).reduce(0) { $0 + ($1.0.depth >= p.sureDip ? $1.1 : 0) }
                 readings += decode(glide, cuts: sure.map(\.index), request, bonus: bonus)
+                readings.sort { $0.score > $1.score }
             }
-            readings.sort { $0.score > $1.score }
+            guard let total = sum(readings).map({ $0 + contexts[index].logProb - (index > 0 ? p.secondThought : 0) }) else { continue }
+            if total > most { most = total; best = (index, readings, request) }
         }
-        return candidates(readings, request)
+        return best.map { ($0.index, candidates($0.readings, $0.request)) } ?? (0, [])
     }
 
     // MARK: Words of a glide
@@ -175,10 +192,10 @@ public final class GlideDecoder: Sendable {
 
     /// Cuts the path at the given points, all of them in the space bar, and reads it word by word,
     /// each with the ones before it as context.
-    private func decode(_ glide: Glide, cuts: [Int], _ request: Request, bonus: Float = 0) -> [Reading] {
+    private func decode(_ glide: Glide, cuts: [Int], _ request: Request, bonus: Float = 0, words count: Int = .max) -> [Reading] {
         var readings = [Reading(score: bonus)]
         let ends = [0] + cuts + [glide.points.count - 1]
-        for i in 1..<ends.count {
+        for i in 1..<ends.count where i <= count {
             guard let tables = GlideTables(points: Array(glide.points[ends[i - 1]...ends[i]]), reached: glide.reached.map { Array($0[ends[i - 1]...ends[i]]) },
                                            keys: glide.keys, entersFromSpace: i > 1, leavesToSpace: i < ends.count - 1, parameters: parameters) else { return [] }
             var next: [Reading] = []

@@ -45,14 +45,31 @@ Glides come from people: 116 whole sentences (1,096 words) of the open data set 
 none left out for being hard, from sessions Umlaut wasn't tuned on. They read like an encyclopedia,
 full of names and long compounds. HeliBoard can't glide without a library of Google's.
 
-| Glides of people | Umlaut | Gboard | FUTO |
+| Glides of people, on the screen | Umlaut | Gboard | FUTO |
 | --- | --- | --- | --- |
-| words right | 86.0 % | 83.5 % | 79.5 % |
-| sentences perfect | 28 % | 22 % | 16 % |
+| words right | 86.9 % | 83.5 % | 79.5 % |
+| sentences perfect | 33 % | 22 % | 16 % |
+
+The lead over Gboard is 3.4 points. Drawing the sentences again and again, it lies between 1.0 and 5.8
+in 95 % of the draws (`certain.py`).
 
 What this doesn't show: Gboard for the iPhone is another program than Gboard for Android and may do
-better or worse. SwiftKey is missing, because it only comes with a store account. Umlaut's glides ran
-through the touch engine, the decoder and the text session (`typebench`), not over a screen.
+better or worse. SwiftKey is missing, because it only comes with a store account. Apple's keyboard
+loses the start of quick glides in the simulator, so there is no fair number for it.
+
+## Response
+
+`Tools/bench/iphone` types on any keyboard of an iPhone or a simulator. A second finger touches a
+plain view at the same moment as the key, so the touch and the change of the text are measured by the
+same clock. Simulator on an M-series Mac, three rounds each, one after the other:
+
+| | Umlaut | Apple |
+| --- | --- | --- |
+| from lifting the finger to the letter in the text, median of 204 | 16.5 ms | 19.4 ms |
+| 90 % are faster than | 22.3 ms | 26.4 ms |
+| from the tap into the field to the first letter, median of 36 | 224 ms | 235 ms |
+
+The last line is only exact to about 33 ms, the pace of the tapping finger: no difference to speak of.
 
 ## Against version 1
 
@@ -102,7 +119,8 @@ set at swipe.futo.org that were not tuned on) and for simulated ones in running 
 
 Counting every German word, also those no dictionary lists, 90.5 % of 2,376 glides are right. It was
 87.6 % before compounds were put together from their parts and ä, ö and ü could be glided over a, o
-and u.
+and u. In sentences, the next word helps with the one before: on 12,000 simulated words that were used
+for tuning, it takes away 18 % of the mistakes.
 
 Several words in one glide over the space bar: the whole phrase is right in 90 % of simulated German
 glides and 89 % of English ones. A glide takes 0.1 to 0.4 ms to decode, a phrase about 4 ms, the
@@ -122,6 +140,12 @@ python3 ../Tools/bench/glides.py <swipe-5 folder> ../Tools/bench/android/keys/um
 
 # on the screen: write /tmp/keyboard-bench/<name>.taps with Tools/bench/make_ui_taps.py, then
 xcodebuild test … -only-testing:UmlautUITests/KeyboardComparisonUITests
+
+# on any keyboard of an iPhone or a simulator: accuracy, glides, response
+Tools/bench/iphone/run.sh <device id> Umlaut
+
+# could a lead be luck?
+python3 Tools/bench/certain.py people.Umlaut people.gboard
 
 # on an Android keyboard, with the same .taps files
 Tools/bench/android/build.sh && adb install Tools/bench/android/out/typer.apk

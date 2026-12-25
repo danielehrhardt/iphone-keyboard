@@ -10,6 +10,8 @@ enum Fingers {
         var path: [CGPoint]
         var start: TimeInterval
         var duration: TimeInterval
+        /// When each point of the path is reached, from the start of the touch; evenly if nil.
+        var times: [TimeInterval]?
     }
 
     /// Taps `points` one after the other, `interval` seconds apart, each held for `hold` seconds.
@@ -49,7 +51,7 @@ enum Fingers {
         let record = unsafeBitCast(blankRecord.method(for: initRecord), to: InitRecord.self)(blankRecord, initRecord, "typing", 1)
 
         let toScreen = upright
-        for touch in touches.map({ Touch(path: $0.path.map(toScreen), start: $0.start, duration: $0.duration) }) {
+        for touch in touches.map({ Touch(path: $0.path.map(toScreen), start: $0.start, duration: $0.duration, times: $0.times) }) {
             typealias InitPath = @convention(c) (NSObject, Selector, CGPoint, Double) -> NSObject
             typealias Move = @convention(c) (NSObject, Selector, CGPoint, Double) -> Void
             typealias Lift = @convention(c) (NSObject, Selector, Double) -> Void
@@ -58,7 +60,7 @@ enum Fingers {
             let path = unsafeBitCast(blank.method(for: initPath), to: InitPath.self)(blank, initPath, touch.path[0], touch.start)
             let move = NSSelectorFromString("moveToPoint:atOffset:"), lift = NSSelectorFromString("liftUpAtOffset:")
             for (i, point) in touch.path.enumerated().dropFirst() {
-                let time = touch.start + touch.duration * Double(i) / Double(touch.path.count - 1)
+                let time = touch.start + (touch.times?[i] ?? touch.duration * Double(i) / Double(touch.path.count - 1))
                 unsafeBitCast(path.method(for: move), to: Move.self)(path, move, point, time)
             }
             unsafeBitCast(path.method(for: lift), to: Lift.self)(path, lift, touch.start + touch.duration)

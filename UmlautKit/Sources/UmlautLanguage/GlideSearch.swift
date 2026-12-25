@@ -265,7 +265,7 @@ struct GlideSearch: ~Copyable {
         joints.removeAll(keepingCapacity: true)
         joins = wanted && pack.modifierCount > 0
         bestEnding = joins ? pack.bestHead(below: LanguagePack.root) - compoundJoint : -.infinity
-        let base = context.weight + context.model.backoff
+        let base = context.weight + context.backoff
         pack.forEachChild(of: LanguagePack.root) { code, node in
             let bound = base + max(pack.bestLogProb(below: node), pack.bestModifier(below: node) + bestEnding)
             begin(code, node, key: g.startMask & (1 << UInt32(code)) != 0 ? g.rowOfCode[Int(code)] : -1, bound: bound, extra: 0)
@@ -459,12 +459,14 @@ struct GlideSearch: ~Copyable {
     /// Words the context makes likelier than they are on their own: the walk may have cut them off.
     private mutating func followers(_ pack: LanguagePack, _ context: GlideContext, source: Int32) {
         let best = context.weight + likelihood(g.best)
-        pack.forEachSuccessor(in: context.model) { id, logProb in
-            guard best + logProb > threshold, id >= ReservedWord.firstWord,
-                  let fit = fit(pack.letterCodes(id), least: threshold - context.weight - logProb) else { return }
-            var score = context.logProb(id, pack) + fit
-            if pack.flags(id).contains(.unsuggested) { score -= unsuggested }
-            record(id, source, score)
+        for model in [context.model, context.other?.context].compactMap({ $0 }) {
+            pack.forEachSuccessor(in: model) { id, logProb in
+                guard best + logProb > threshold, id >= ReservedWord.firstWord,
+                      let fit = fit(pack.letterCodes(id), least: threshold - context.weight - logProb) else { return }
+                var score = context.logProb(id, pack) + fit
+                if pack.flags(id).contains(.unsuggested) { score -= unsuggested }
+                record(id, source, score)
+            }
         }
     }
 
@@ -481,12 +483,23 @@ struct GlideSearch: ~Copyable {
 /// The words before the one being glided, looked up once per pack.
 struct GlideContext {
     let model: ModelContext
+    let other: TapDecoder.Alternative?
+    /// What a word that was never seen here loses against its own frequency.
+    let backoff: Float
     /// Log-probability of the language itself.
     let weight: Float
+
     init(_ pack: LanguagePack, _ context: TypingContext, weight: Float) {
         model = pack.context(after: context)
+        other = pack.otherCasing(in: context)
+        backoff = Self.mix(model.backoff, other?.context.backoff ?? 0, other?.share ?? 0)
         self.weight = weight
     }
 
-    @inline(__always) func logProb(_ id: Int32, _ pack: LanguagePack) -> Float { weight + pack.logProb(id, in: model) }
+    @inline(__always) func logProb(_ id: Int32, _ pack: LanguagePack) -> Float {
+        guard let other else { return weight + pack.logProb(id, in: model) }
+        return weight + Self.mix(pack.logProb(id, in: model), pack.logProb(id, in: other.context), other.share)
+    }
+
+    private static func mix(_ a: Float, _ b: Float, _ share: Float) -> Float { share == 0 ? a : log((1 - share) * exp(a) + share * exp(b)) }
 }
