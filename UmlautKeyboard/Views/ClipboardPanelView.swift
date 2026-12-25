@@ -1,6 +1,8 @@
 import UIKit
-import KeyboardCore
+import UmlautLayout
+import UmlautServices
 
+@MainActor
 protocol ClipboardPanelDelegate: AnyObject {
     func clipboardPanel(_ panel: ClipboardPanelView, didPick item: ClipboardItem)
     func clipboardPanel(_ panel: ClipboardPanelView, didDelete item: ClipboardItem)
@@ -95,12 +97,12 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
 
     func apply(theme: KeyboardTheme) {
         self.theme = theme
-        lettersButton.tintColor = theme.functionKeyText.withAlphaComponent(0.85)
-        titleLabel.textColor = theme.keyText
-        clearButton.tintColor = theme.functionKeyText.withAlphaComponent(0.85)
+        lettersButton.tintColor = theme.text.withAlphaComponent(0.85)
+        titleLabel.textColor = theme.text
+        clearButton.tintColor = theme.text.withAlphaComponent(0.85)
         emptyLabel.textColor = theme.hintText
-        hintLabel.backgroundColor = theme.popupBackground
-        hintLabel.textColor = theme.keyText
+        hintLabel.backgroundColor = theme.bubble
+        hintLabel.textColor = theme.text
         collection.reloadData()
     }
 
@@ -121,7 +123,7 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
         hintTimer?.invalidate()
         UIView.animate(withDuration: 0.18) { self.hintLabel.alpha = 1 }
         hintTimer = Timer.scheduledTimer(withTimeInterval: duration, repeats: false) { [weak self] _ in
-            UIView.animate(withDuration: 0.25) { self?.hintLabel.alpha = 0 }
+            MainActor.assumeIsolated { UIView.animate(withDuration: 0.25) { self?.hintLabel.alpha = 0 } }
         }
     }
 
@@ -141,7 +143,7 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
     private func setClearArmed(_ armed: Bool) {
         clearArmedUntil = armed ? CACurrentMediaTime() + 3 : 0
         clearButton.setTitle(armed ? "Alle löschen?" : "Löschen", for: .normal)
-        clearButton.tintColor = armed ? .systemRed : theme.functionKeyText.withAlphaComponent(0.85)
+        clearButton.tintColor = armed ? .systemRed : theme.text.withAlphaComponent(0.85)
         clearButton.accessibilityLabel = armed ? "Alle Einträge löschen, zum Bestätigen erneut tippen" : "Verlauf löschen"
         setNeedsLayout()
     }
@@ -226,6 +228,7 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
 
         private static let relative: RelativeDateTimeFormatter = {
             let f = RelativeDateTimeFormatter()
+            f.locale = Locale(identifier: "de")
             f.unitsStyle = .short
             return f
         }()
@@ -254,10 +257,10 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
         required init?(coder: NSCoder) { fatalError() }
 
         func configure(item: ClipboardItem, thumbnail: UIImage?, theme: KeyboardTheme) {
-            normalColor = theme.keyBackground
-            highlightColor = theme.keyPressedBackground
+            normalColor = theme.cap
+            highlightColor = theme.capPressed
             contentView.backgroundColor = normalColor
-            textLabel.textColor = theme.keyText
+            textLabel.textColor = theme.text
             timeLabel.textColor = theme.hintText
             deleteButton.tintColor = theme.hintText
             switch item.kind {
@@ -265,7 +268,7 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
                 iconView.image = UIImage(systemName: "text.alignleft", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .regular))
                 iconView.contentMode = .center
                 iconView.tintColor = theme.hintText
-                iconView.backgroundColor = theme.functionKeyBackground
+                iconView.backgroundColor = theme.highlight
                 textLabel.text = item.preview
             case .image:
                 if let thumbnail {
@@ -275,7 +278,7 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
                 } else {
                     iconView.image = UIImage(systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .regular))
                     iconView.contentMode = .center
-                    iconView.backgroundColor = theme.functionKeyBackground
+                    iconView.backgroundColor = theme.highlight
                 }
                 iconView.tintColor = theme.hintText
                 textLabel.text = item.preview
@@ -286,6 +289,11 @@ final class ClipboardPanelView: UIView, UICollectionViewDataSource, UICollection
             contentView.isAccessibilityElement = true
             contentView.accessibilityLabel = (item.kind == .image ? "Bild, " : "") + item.preview + ", " + (timeLabel.text ?? "")
             contentView.accessibilityTraits = .button
+            // The button is part of this element and out of reach on its own.
+            contentView.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Eintrag entfernen") { [weak self] _ in
+                self?.onDelete?()
+                return true
+            }]
             setNeedsLayout()
         }
 

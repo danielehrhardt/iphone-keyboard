@@ -1,28 +1,28 @@
-import Foundation
-import UIKit
-import KeyboardCore
+import SwiftUI
+import UmlautServices
 
 /// Observable view of the clipboard history shared with the keyboard extension.
 @MainActor
-final class ClipboardStore: ObservableObject {
+@Observable
+final class ClipboardStore {
 
-    @Published private(set) var items: [ClipboardItem] = []
+    private(set) var items: [ClipboardItem] = []
 
-    private let settings = KeyboardSettings.shared
-    private let monitor: ClipboardMonitor
-    private var thumbnails: [UUID: UIImage] = [:]
+    @ObservationIgnored private let settings = KeyboardSettings.shared
+    @ObservationIgnored private let monitor: ClipboardMonitor
+    @ObservationIgnored private var thumbnails: [UUID: UIImage] = [:]
 
-    init() {
-        monitor = ClipboardMonitor(history: .shared(appGroup: KeyboardSettings.appGroup), settings: settings)
-        reload()
-    }
+    init() { monitor = ClipboardMonitor(history: .shared(appGroup: KeyboardSettings.appGroup), settings: settings) }
 
-    /// Drops expired items, picks up what the keyboard stored meanwhile and captures a clip
-    /// copied since the last check (the app is a second collector while it is open).
-    func reload() {
-        monitor.prune()
-        monitor.captureIfChanged()
-        items = monitor.history.items
+    /// Drops expired items, or all of them when the history is off, picks up what the keyboard
+    /// stored meanwhile and captures a clip copied since the last check. iOS may ask whether that is
+    /// all right: only for the page that shows the history.
+    func reload() { monitor.refresh { [weak self] in self?.show() } }
+
+    private func show() {
+        let new = monitor.history.items
+        guard new != items else { return }
+        items = new
         thumbnails = thumbnails.filter { id, _ in items.contains { $0.id == id } }
     }
 
@@ -33,28 +33,18 @@ final class ClipboardStore: ObservableObject {
         return image
     }
 
-    /// The stored (downscaled) image of an image item.
-    func image(for item: ClipboardItem) -> UIImage? {
-        monitor.history.imageData(for: item).flatMap(UIImage.init(data:))
-    }
-
     /// Puts the item back on the system pasteboard.
     func copy(_ item: ClipboardItem) {
         monitor.copyToPasteboard(item)
     }
 
-    func remove(at offsets: IndexSet) {
-        for id in offsets.map({ items[$0].id }) { monitor.history.remove(id: id) }
-        reload()
-    }
-
     func remove(_ item: ClipboardItem) {
         monitor.history.remove(id: item.id)
-        reload()
+        show()
     }
 
     func removeAll() {
         monitor.history.removeAll()
-        reload()
+        show()
     }
 }

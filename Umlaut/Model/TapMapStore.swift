@@ -1,9 +1,10 @@
-import Foundation
-import KeyboardCore
+import SwiftUI
+import UmlautLayout
 
 /// Observable view of the tap map shared with the keyboard extension.
 @MainActor
-final class TapMapStore: ObservableObject {
+@Observable
+final class TapMapStore {
 
     struct LayerInfo: Identifiable, Equatable {
         /// Horizontal key pitch in points – identifies the keyboard width the layer was learned on.
@@ -14,11 +15,12 @@ final class TapMapStore: ObservableObject {
         var id: String { "\(pitchX)|\(arrangement)" }
     }
 
-    @Published private(set) var layers: [LayerInfo] = []
+    private(set) var layers: [LayerInfo] = []
 
-    private let map = TapMap.standard
+    @ObservationIgnored private let map: TapMap
 
-    init() {
+    init(map: TapMap = .standard) {
+        self.map = map
         reload()
     }
 

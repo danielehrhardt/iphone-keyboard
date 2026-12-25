@@ -1,25 +1,28 @@
 import UIKit
 import ImageIO
 import UniformTypeIdentifiers
-import KeyboardCore
+import UmlautServices
 
 /// Feeds the system pasteboard into the `ClipboardHistory`.
 ///
-/// The pasteboard is only *read* when its change count moved since the last capture (reading
-/// shows the system's "pasted from …" banner and may ask for permission, so it must not happen
-/// on every keystroke); the change count itself and the type queries are free. The count of
-/// the last captured clip lives in the shared settings, so the app and the keyboard extension
-/// never read the same clip twice.
+/// Reading a clip shows the system's "pasted from …" banner, may ask for permission and may wait
+/// for the app or the device it was copied on. So it happens once per change count and on a queue
+/// of its own, where even asking for the count is: that is a call to another process. The count of
+/// the last captured clip lives in the shared settings, so the app and the keyboard extension never
+/// read the same clip twice.
+/// What looks like a password or a code is not stored; see `ClipboardFilter`.
+@MainActor
 final class ClipboardMonitor {
     let history: ClipboardHistory
     private let settings: KeyboardSettings
     private let pasteboard: UIPasteboard
-    private var lastCheck: CFTimeInterval = 0
+    /// One for all monitors of the process: one clip at a time.
+    static let queue = DispatchQueue(label: "de.codext.umlaut.clipboard", qos: .userInitiated, autoreleaseFrequency: .workItem)
 
     /// Longest side of the stored copy of an image; more would not fit the extension's memory
     /// budget when several are shown, and pasting it back at this size is plenty for chats.
-    static let storedImageMaxPixels = 1280
-    static let thumbnailMaxPixels = 200
+    nonisolated static let storedImageMaxPixels = 1280
+    nonisolated static let thumbnailMaxPixels = 200
 
     init(history: ClipboardHistory, settings: KeyboardSettings, pasteboard: UIPasteboard = .general) {
         self.history = history
@@ -27,58 +30,74 @@ final class ClipboardMonitor {
         self.pasteboard = pasteboard
     }
 
-    /// Drops expired items (call when the keyboard appears and before showing the history).
-    func prune() {
-        history.reloadIfChanged()
-        history.prune(retention: settings.clipboardRetention)
+    /// Brings the history up to date (call when the keyboard or the app appears and before showing
+    /// it): what the other process stored, without the expired items, and then, when `capturing`, a
+    /// new clip. Without a history, what is left of it goes. `done` is called after each step that
+    /// may have changed something.
+    func refresh(capturing: Bool = true, then done: @escaping @MainActor () -> Void = {}) {
+        Self.queue.async { [history, settings] in
+            if settings.clipboardHistory {
+                history.reloadIfChanged()
+                history.prune(retention: settings.clipboardRetention)
+            } else {
+                history.removeAll()
+            }
+            Task { @MainActor in done() }
+        }
+        if capturing { captureIfChanged(then: done) }
     }
 
-    /// Captures the current clip if there is a new one. Cheap when nothing changed; calls
-    /// closer than `minimumInterval` apart are skipped so the host's edit reports (one per
-    /// keystroke) do not turn into pasteboard queries.
-    @discardableResult
-    func captureIfChanged(minimumInterval: CFTimeInterval = 0) -> ClipboardItem? {
-        guard settings.clipboardHistory else { return nil }
-        let now = CACurrentMediaTime()
-        guard now - lastCheck >= minimumInterval else { return nil }
-        lastCheck = now
-        let count = pasteboard.changeCount
-        guard count != settings.clipboardChangeCount else { return nil }
-        // Claim the clip before reading it: a failed or empty read must not be retried on every call.
-        settings.clipboardChangeCount = count
-        history.reloadIfChanged()
-        return capture()
+    /// The current clip is none of our business, now or later.
+    func skip() {
+        Self.queue.async { [settings, pasteboard] in settings.clipboardChangeCount = pasteboard.changeCount }
+    }
+
+    /// Captures the current clip if there is a new one; `done` is called once it is in the history.
+    func captureIfChanged(then done: @escaping @MainActor () -> Void = {}) {
+        guard settings.clipboardHistory else { return }
+        Self.queue.async { [history, settings, pasteboard] in
+            let count = pasteboard.changeCount
+            guard settings.clipboardHistory, count != settings.clipboardChangeCount else { return }
+            // Not while the phone is locked: it is still a new clip afterwards.
+            guard history.canChange else { return }
+            // Claim the clip before reading it: a read that fails, or that ends the process, must
+            // not be tried again and again.
+            settings.clipboardChangeCount = count
+            guard Self.capture(pasteboard, into: history) != nil else { return }
+            Task { @MainActor in done() }
+        }
     }
 
     /// Reads the pasteboard and stores what it holds. Text wins over images when a clip carries
     /// both (a copied web selection comes with its rendering).
-    private func capture() -> ClipboardItem? {
+    private nonisolated static func capture(_ pasteboard: UIPasteboard, into history: ClipboardHistory) -> ClipboardItem? {
+        guard !ClipboardFilter.isConcealed(pasteboard.types(forItemSet: nil)?.flatMap(\.self) ?? []) else { return nil }
         if pasteboard.hasStrings, let s = pasteboard.string, ClipboardHistory.isStorable(s) {
-            return history.addText(s)
+            return ClipboardFilter.looksLikeSecret(s) ? nil : history.addText(s)
         }
-        if pasteboard.hasImages, let (type, data) = imageData() {
-            return storeImage(data: data, type: type)
+        if pasteboard.hasImages, let data = imageData(pasteboard) {
+            return storeImage(data, in: history)
         }
-        if pasteboard.hasURLs, let url = pasteboard.url {
+        if pasteboard.hasURLs, let url = pasteboard.url, !ClipboardFilter.looksLikeSecret(url.absoluteString) {
             return history.addText(url.absoluteString)
         }
         return nil
     }
 
-    /// The raw bytes of the clip's image in the first image type it offers; decoding happens
-    /// later through ImageIO at thumbnail size, never as a full-size `UIImage`.
-    private func imageData() -> (UTType, Data)? {
+    /// The raw bytes of the clip's image in the first image type it offers, never a full-size `UIImage`.
+    private nonisolated static func imageData(_ pasteboard: UIPasteboard) -> Data? {
         for identifier in pasteboard.types {
             guard let type = UTType(identifier), type.conforms(to: .image),
                   let data = pasteboard.data(forPasteboardType: identifier), !data.isEmpty else { continue }
-            return (type, data)
+            return data
         }
         return nil
     }
 
-    private func storeImage(data: Data, type: UTType) -> ClipboardItem? {
-        guard let scaled = Self.downscale(data, maxPixels: Self.storedImageMaxPixels),
-              let thumb = Self.downscale(data, maxPixels: Self.thumbnailMaxPixels, forceJPEG: true) else { return nil }
+    private nonisolated static func storeImage(_ data: Data, in history: ClipboardHistory) -> ClipboardItem? {
+        // The preview is made from the small copy, so the picture itself is only read once.
+        guard let scaled = downscale(data, maxPixels: storedImageMaxPixels),
+              let thumb = downscale(scaled.data, maxPixels: thumbnailMaxPixels, forceJPEG: true) else { return nil }
         return history.addImage(data: scaled.data, thumbnail: thumb.data, fileExtension: scaled.fileExtension,
                                 width: scaled.width, height: scaled.height, hash: ClipboardHistory.hash(of: data))
     }
@@ -87,15 +106,17 @@ final class ClipboardMonitor {
     /// a keyboard can only *type* text, not insert images). The new change count is recorded
     /// so the item is not captured again as a fresh clip.
     func copyToPasteboard(_ item: ClipboardItem) {
-        switch item.kind {
-        case .text:
-            pasteboard.string = item.text
-        case .image:
-            guard let data = history.imageData(for: item) else { return }
-            let isPNG = item.imageFile?.hasSuffix(".png") ?? false
-            pasteboard.setData(data, forPasteboardType: (isPNG ? UTType.png : UTType.jpeg).identifier)
+        Self.queue.async { [history, settings, pasteboard] in
+            switch item.kind {
+            case .text:
+                pasteboard.string = item.text
+            case .image:
+                guard let data = history.imageData(for: item) else { return }
+                let isPNG = item.imageFile?.hasSuffix(".png") ?? false
+                pasteboard.setData(data, forPasteboardType: (isPNG ? UTType.png : UTType.jpeg).identifier)
+            }
+            settings.clipboardChangeCount = pasteboard.changeCount
         }
-        settings.clipboardChangeCount = pasteboard.changeCount
     }
 
     // MARK: Images
@@ -110,7 +131,7 @@ final class ClipboardMonitor {
     /// Re-encodes `data` with its longest side at most `maxPixels`, via ImageIO's thumbnail path
     /// so a 12-megapixel photo never gets decoded in full. Images with transparency stay PNG,
     /// everything else becomes JPEG.
-    static func downscale(_ data: Data, maxPixels: Int, forceJPEG: Bool = false) -> ScaledImage? {
+    nonisolated static func downscale(_ data: Data, maxPixels: Int, forceJPEG: Bool = false) -> ScaledImage? {
         let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return nil }
         let thumbOptions = [

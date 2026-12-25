@@ -2,10 +2,12 @@ import XCTest
 
 /// Adds the Umlaut keyboard in the simulator's Settings app (General › Keyboard › Keyboards ›
 /// Add New Keyboard…). Newer simulators ignore the `AppleKeyboards` default, so run this once
-/// per simulator before `ExtensionUITests`. Does nothing when Umlaut is already in the list.
+/// per simulator before `KeyboardUITests`. Does nothing when Umlaut is already in the list.
+@MainActor
 final class EnableKeyboardUITests: XCTestCase {
-    func testAddUmlautKeyboard() throws {
-        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+    private let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+
+    private func openKeyboards() {
         settings.launch()
         func tapCell(_ labels: [String]) -> Bool {
             for label in labels {
@@ -21,9 +23,13 @@ final class EnableKeyboardUITests: XCTestCase {
         XCTAssertTrue(keyboards.waitForExistence(timeout: 3), "no Keyboards row")
         keyboards.tap()
         sleep(1)
+    }
+
+    func testAddUmlautKeyboard() {
+        openKeyboards()
         try? settings.debugDescription.write(toFile: "/tmp/umlaut-ui/settings-list-tree.txt", atomically: true, encoding: .utf8)
         if settings.staticTexts["Umlaut"].waitForExistence(timeout: 2) { return }
-        let add = settings.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Add New Keyboard' OR label BEGINSWITH 'Neue Tastatur'")).firstMatch
+        let add = settings.descendants(matching: .any)["AddNewKeyboard"].firstMatch
         if !add.waitForExistence(timeout: 3) {
             try? settings.debugDescription.write(toFile: "/tmp/umlaut-ui/settings-tree.txt", atomically: true, encoding: .utf8)
         }
@@ -37,5 +43,18 @@ final class EnableKeyboardUITests: XCTestCase {
         XCTAssertTrue(umlaut.exists, "Umlaut not offered")
         umlaut.tap()
         XCTAssertTrue(settings.staticTexts["Umlaut"].waitForExistence(timeout: 3))
+    }
+    /// Runs after `testAddUmlautKeyboard`, in the order of the alphabet.
+    func testAllowFullAccess() {
+        openKeyboards()
+        settings.staticTexts["Umlaut"].firstMatch.tap()
+        let access = settings.switches.firstMatch
+        XCTAssertTrue(access.waitForExistence(timeout: 3), "no switch for full access")
+        if access.value as? String == "1" { return }
+        access.switches.firstMatch.exists ? access.switches.firstMatch.tap() : access.tap()
+        let allow = settings.alerts.buttons.matching(NSPredicate(format: "label IN {'Erlauben', 'Allow'}")).firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 3), "iOS asks before it allows it")
+        allow.tap()
+        XCTAssertEqual(access.value as? String, "1")
     }
 }

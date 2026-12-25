@@ -1,8 +1,9 @@
 import Foundation
 import os.log
-import KeyboardCore
+import UmlautLayout
+import UmlautServices
 
-private let aiLog = Logger(subsystem: "de.codext.umlaut.keyboard", category: "ai")
+private let log = Logger(subsystem: "de.codext.umlaut.keyboard", category: "ai")
 
 /// Why the assistant cannot run right now, for the panel's empty state.
 enum AIAvailability: Equatable {
@@ -23,7 +24,7 @@ enum AIAvailability: Equatable {
 
 /// The keyboard's side of the AI features: knows which model and key a feature uses, runs the
 /// panel's requests (one at a time) and the two passive ones (sentence check, continuations).
-/// Called on the main queue; completions come back on the main queue.
+@MainActor
 final class AIAssistant {
 
     let settings: KeyboardSettings
@@ -81,13 +82,13 @@ final class AIAssistant {
             do {
                 let start = CFAbsoluteTimeGetCurrent()
                 let items = try await client.run(spec, model: model, apiKey: key)
-                aiLog.notice("\(spec.feature.rawValue, privacy: .public) via \(model.modelID, privacy: .public) in \(CFAbsoluteTimeGetCurrent() - start, format: .fixed(precision: 2))s")
+                log.notice("\(spec.feature.rawValue, privacy: .public) via \(model.modelID, privacy: .public) in \(CFAbsoluteTimeGetCurrent() - start, format: .fixed(precision: 2))s")
                 result = .success(items)
             } catch {
                 result = .failure(Self.aiError(error))
             }
             guard !Task.isCancelled, self != nil else { return }
-            await MainActor.run { completion(result) }
+            completion(result)
         }
     }
 
@@ -111,10 +112,8 @@ final class AIAssistant {
             let corrected = (try? await client.run(spec, model: model, apiKey: key))?.first
             guard !Task.isCancelled, let self else { return }
             let result = corrected.flatMap { AIText.differs($0, sentence) ? $0 : nil }
-            await MainActor.run {
-                self.remember(sentence: sentence, result: result)
-                completion(result)
-            }
+            self.remember(sentence: sentence, result: result)
+            completion(result)
         }
     }
 
@@ -133,11 +132,9 @@ final class AIAssistant {
             guard !Task.isCancelled else { return }
             let items = (try? await client.run(spec, model: model, apiKey: key)) ?? []
             guard !Task.isCancelled, let self else { return }
-            await MainActor.run {
-                self.continuationCache[source] = items
-                if self.continuationCache.count > 32 { self.continuationCache.removeAll() }
-                completion(items)
-            }
+            if self.continuationCache.count > 32 { self.continuationCache.removeAll() }
+            self.continuationCache[source] = items
+            completion(items)
         }
     }
 
