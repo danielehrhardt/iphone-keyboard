@@ -164,6 +164,7 @@ extension TextSession {
             insert(item.text + " ")
             lastCommit = .picked
         case .literal:
+            doubtfulStop = nil
             if typed.isEmpty, case .correction(let original, let corrected, let trigger) = lastCommit {
                 restore(original, insteadOf: corrected + trigger)
                 insert(trigger)

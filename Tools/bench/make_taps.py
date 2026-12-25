@@ -27,7 +27,7 @@ for row, letters in enumerate(["qwertzuiopü", "asdfghjklöä"]):
     for i, c in enumerate(letters): KEYS[c] = (3 + UNIT / 2 + i * PITCH_X, ROW_Y[row])
 for i, c in enumerate("yxcvbnm"): KEYS[c] = (195 + (i - 3) * PITCH_X, ROW_Y[2])
 SPACE_LEFT = 3 + 1.5 * UNIT + 3 + 6 + UNIT + 6
-SPACE_RIGHT = 387 - (2.2 * UNIT + 7.2) - 6 - UNIT - 6
+SPACE_RIGHT = 387 - (1.6 * UNIT + 3.6) - 6 - UNIT - 6
 KEYS["_"] = ((SPACE_LEFT + SPACE_RIGHT) / 2, ROW_Y[3])
 KEYS[","] = (SPACE_LEFT - 6 - UNIT / 2, ROW_Y[3])
 KEYS["."] = (SPACE_RIGHT + 6 + UNIT / 2, ROW_Y[3])

@@ -81,6 +81,16 @@ final class HitTargetTests: XCTestCase {
         XCTAssertEqual(hit(period.center.x, period.center.y, prior("m", end: 0.05)), period.key.id)
     }
 
+    /// "die.Ukraine": between words the space bar owns the edge of the period, a deliberate tap keeps it.
+    func testSpaceTakesTheEdgeOfThePeriodAtTheEndOfAWord() {
+        let period = geometry.keyFrames.first { $0.key.action == .character(".") }!
+        let y = period.center.y
+        for end in [0.05, 0.5, 0.95] as [Float] {
+            XCTAssertEqual(hit(period.frame.minX + period.frame.width * 0.1, y, prior("n", end: end)), "space")
+            XCTAssertEqual(hit(period.frame.minX + period.frame.width * 0.25, y, prior("n", end: end)), period.key.id)
+        }
+    }
+
     func testBackspaceKeepsAllButItsEdge() {
         let backspace = frame(.backspace), m = frame("m")
         XCTAssertEqual(hit(backspace.frame.minX + backspace.frame.width * 0.25, backspace.frame.midY, prior("m")), "backspace")

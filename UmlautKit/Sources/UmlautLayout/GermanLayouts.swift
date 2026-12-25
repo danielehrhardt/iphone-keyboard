@@ -25,7 +25,7 @@ enum LayoutParts {
     static let narrowFlankWidth: CGFloat = 1.25
     static let narrowShift = Key(id: "shift", action: .shift, label: "⇧", width: narrowFlankWidth, isFunction: true, symbolName: "shift")
     static let narrowBackspace = Key(id: "backspace", action: .backspace, label: "⌫", width: narrowFlankWidth, isFunction: true, symbolName: "delete.left")
-    static let newline = Key(id: "return", action: .newline, label: "Return", width: 2.2, isFunction: true, symbolName: "return")
+    static let newline = Key(id: "return", action: .newline, label: "Return", width: 1.6, isFunction: true, symbolName: "return")
     static let globe = Key(id: "globe", action: .globe, label: "🌐", width: 1.25, isFunction: true, symbolName: "globe")
     static let emoji = Key(id: "emoji", action: .emoji, label: "☺", width: 1.25, isFunction: true, symbolName: "face.smiling")
     static let toSymbols = Key(id: "123", action: .switchLayer(.symbols), label: "123", width: 1.5, isFunction: true)
@@ -70,7 +70,7 @@ enum LayoutParts {
     ]
 
     static func space(options: LayoutOptions) -> Key {
-        Key(id: "space", action: .space, label: options.language.spaceLabel, width: 1)
+        Key(id: "space", action: .space, label: "", width: 1)
     }
 
     // MARK: Numeric pads
@@ -165,7 +165,7 @@ public enum GermanLayouts {
     // Shared keys, kept here under their long-standing names.
     public static let shift = LayoutParts.shift
     public static let backspace = LayoutParts.backspace
-    public static let space = Key(id: "space", action: .space, label: KeyboardLanguage.german.spaceLabel, width: 1)
+    public static let space = Key(id: "space", action: .space, label: "", width: 1)
     public static let newline = LayoutParts.newline
     public static let globe = LayoutParts.globe
     public static let emoji = LayoutParts.emoji

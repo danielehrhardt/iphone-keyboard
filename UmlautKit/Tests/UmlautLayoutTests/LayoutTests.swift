@@ -32,8 +32,8 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(alternates("a").first, "ä")
         XCTAssertTrue(alternates("u").contains("ú"), "the accents stay behind the umlaut")
         XCTAssertTrue(alternates("s").contains("ß"))
-        // Still the German keyboard: bottom row, space label and the other layers are unchanged.
-        XCTAssertEqual(layout.rows[3].keys.first { $0.action == .space }?.label, "Leerzeichen")
+        // Still the German keyboard: bottom row and the other layers are unchanged.
+        XCTAssertEqual(layout.rows[3].keys.first { $0.action == .space }?.label, "", "the space bar is blank")
         XCTAssertEqual(GermanLayouts.symbols(options: LayoutOptions(germanUmlautKeys: false)), GermanLayouts.symbols())
         let ids = layout.allKeys.map(\.id)
         XCTAssertEqual(ids.count, Set(ids).count)

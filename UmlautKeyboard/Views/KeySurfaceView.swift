@@ -253,8 +253,7 @@ final class KeySurfaceView: UIView, TouchEngineDelegate {
             }
             glyph.cornerColor = theme.hintText
         case .space:
-            glyph.content = .text(key.label)
-            glyph.color = theme.secondaryText
+            break
         case .newline:
             if let label = look.returnLabel {
                 glyph.content = .text(label)

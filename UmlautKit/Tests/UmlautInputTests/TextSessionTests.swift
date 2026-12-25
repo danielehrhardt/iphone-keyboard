@@ -297,6 +297,94 @@ final class TextSessionTests: XCTestCase {
         XCTAssertEqual(engine.rejected, ["Iemand"])
     }
 
+    /// Taps the period, `offset` key widths from its middle.
+    private func period(_ offset: CGFloat = -0.3) {
+        let frame = session.geometry!.keyFrame(for: key("."))!
+        session.handle(.tap(frame.key, at: CGPoint(x: frame.center.x + offset * frame.frame.width, y: frame.center.y)))
+    }
+
+    /// "Ab in die.Ukraine jetzt": the thumb went past the space bar.
+    func testAPeriodThatWasASpace() {
+        engine.corrections["ukraine"] = "Ukraine"
+        type("ab in die")
+        period()
+        type("ukraine")
+        XCTAssertEqual(document.text, "Ab in die.ukraine")
+        XCTAssertEqual(engine.context.words, ["in", "die"])
+        type(" ")
+        XCTAssertEqual(document.text, "Ab in die Ukraine ")
+        type("jetzt ")
+        XCTAssertEqual(document.text, "Ab in die Ukraine jetzt ")
+        XCTAssertFalse(engine.committed.contains("ukraine"))
+
+        type("oder")
+        period()
+        type("morgen ")
+        XCTAssertEqual(document.text, "Ab in die Ukraine jetzt oder morgen ")
+        press("backspace")
+        XCTAssertEqual(document.text, "Ab in die Ukraine jetzt oder.morgen")
+        type(" ")
+        XCTAssertEqual(document.text, "Ab in die Ukraine jetzt oder.morgen ", "taken back for good")
+        press("backspace")
+        type(" ")
+        XCTAssertEqual(document.text, "Ab in die Ukraine jetzt oder.morgen ", "also the second time")
+        XCTAssertEqual(engine.rejected, [], "nothing was wrong with the word")
+    }
+
+    func testPickingAWordAfterAPeriodThatWasASpace() {
+        engine.corrections["ukraine"] = "Ukraine"
+        type("die")
+        period()
+        type("ukraine")
+        session.pick(StripItem("Ukraine", .primary))
+        XCTAssertEqual(document.text, "Die Ukraine ")
+        type("die")
+        period()
+        type("u")
+        session.pick(StripItem("Ukraine", .alternate))
+        XCTAssertEqual(document.text, "Die Ukraine die Ukraine ")
+        type("oder")
+        period()
+        type("morgen")
+        session.pick(StripItem("morgen", .literal))
+        XCTAssertEqual(document.text, "Die Ukraine die Ukraine oder.morgen ")
+    }
+
+    func testAPeriodThatIsMeantStays() {
+        type("hallo")
+        period()
+        type(" du ")
+        XCTAssertEqual(document.text, "Hallo. Du ")
+        type("ja")
+        period(0.2)
+        type("gut ")
+        XCTAssertEqual(document.text, "Hallo. Du ja.gut ", "hit in the middle")
+        type("die")
+        period(0.2)
+        type("frau ")
+        XCTAssertEqual(document.text, "Hallo. Du ja.gut die frau ", "no sentence ends with an article")
+        engine.corrections["de"] = "der"
+        type("web")
+        period()
+        type("de ")
+        XCTAssertEqual(document.text, "Hallo. Du ja.gut die frau web.de ")
+        type("bzw")
+        period()
+        type("morgen ")
+        XCTAssertTrue(document.text.hasSuffix("bzw.morgen "))
+        type("mail")
+        period()
+        type("google")
+        period()
+        type("com ")
+        XCTAssertTrue(document.text.hasSuffix(" mail.google.com "))
+        type("ok")
+        period()
+        press("shift")
+        type("bis ")
+        XCTAssertTrue(document.text.hasSuffix(" ok.Bis "), "a capital by hand")
+    }
+
     func testAnAbbreviationHasOneFullStop() {
         engine.corrections = ["usw": "usw.", "uws": "usw.", "tel": "Teil"]
         engine.abbreviations = ["usw", "tel"]

@@ -88,6 +88,8 @@ public final class TextSession {
     var guess: [(word: String, context: TypingContext)] = []
     /// What a correction or a shortcut was taken back to: it stays as it is until the word ends.
     private var restored: String?
+    /// A word and the full stop after it whose touch may have been meant for the space bar ("die.").
+    var doubtfulStop: String?
     /// Corrections taken back while nothing is learned.
     private var takenBack: Set<String> = []
     /// Words a drag on backspace has removed so far, last removed last.
@@ -203,6 +205,7 @@ public final class TextSession {
         document.forget()
         forgetLastWord()
         restored = nil
+        doubtfulStop = nil
         lastKeyWasSpace = false
         miss = nil
         returnsToLetters = false
@@ -328,8 +331,10 @@ public final class TextSession {
             }
             if case .glide = lastCommit { lastCommit = nil }
             autoSpace = false
+            let isDoubtful = text == "." && mayHaveMeantSpace(key, at: point)
             finishWord(trigger: text)
             insert(text)
+            doubtfulStop = isDoubtful ? LanguageRules.lastToken(of: before) : nil
             return nil
         }
         goOn()
@@ -341,6 +346,34 @@ public final class TextSession {
         if key.isLetter { shiftConsumed() }
         guard text.count == 1, let c = text.first, Self.isWordCharacter(c) else { return nil }
         return Tap(c, at: point)
+    }
+
+    /// The period was hit on the side of the space bar, or after a word that ends no sentence ("die").
+    private func mayHaveMeantSpace(_ key: Key, at point: CGPoint?) -> Bool {
+        guard let point, state.layer == .letters, correctsWords, !options.justinMode, word.count > 1, word.allSatisfy(\.isLetter),
+              let reading = engine?.reading, reading.isKnown || correction != nil, !reading.isAbbreviation,
+              !options.language.rules.abbreviations.contains(word.lowercased()),
+              let center = geometry?.keyFrame(for: key)?.center else { return false }
+        return point.x < center.x || LanguageRules.neverLast.contains(word.lowercased())
+    }
+
+    /// `typed` follows a doubtful full stop directly: "die.ukraine". After a real one comes a space.
+    private func followsDoubtfulStop(_ typed: String) -> Bool {
+        doubtfulStop.map { before.hasSuffix($0 + typed) } ?? false
+    }
+
+    /// The full stop before `typed`, which becomes `text`, was a space. Not in an address or a file
+    /// name, and a capital by hand starts a sentence unless none can have ended there.
+    private func stopWasSpace(before typed: String, becoming text: String) -> Bool {
+        guard followsDoubtfulStop(typed), let first = text.split(separator: " ").first, text.count > 1, first.allSatisfy(\.isLetter),
+              !LanguageRules.domainEndings.contains(text.lowercased()) else { return false }
+        return typed.first?.isUppercase != true || stopIsImpossible
+    }
+    private var stopIsImpossible: Bool { doubtfulStop.map { LanguageRules.neverLast.contains($0.dropLast().lowercased()) } ?? false }
+
+    /// "solakon.de", "foto.jpg"
+    private func isDomainEnding(_ typed: String) -> Bool {
+        LanguageRules.domainEndings.contains(typed.lowercased()) && before.hasSuffix("." + typed)
     }
 
     private func takeBackAutoSpace() -> Bool {
@@ -416,7 +449,11 @@ public final class TextSession {
     func restore(_ typed: String, insteadOf text: String) {
         delete(text.count)
         insert(typed)
-        rejectCorrection(of: typed.hasPrefix(Self.fullStop) ? String(typed.dropFirst(Self.fullStop.count)) : typed)
+        doubtfulStop = nil
+        // Where only the full stop changed, there is nothing to learn about the word.
+        if typed.first != "." || typed.dropFirst() != text.dropFirst().dropLast() {
+            rejectCorrection(of: String(typed.drop { $0 == "." || $0 == " " }))
+        }
         restored = typed
         guess.removeAll()
         if canUnlearnTaps { tapMap?.undoLastLearning(); canUnlearnTaps = false }
@@ -555,6 +592,9 @@ public final class TextSession {
         let reading = engine.reading
         // An abbreviation: the full stop completes it, or stands for the rest (wahrsch.).
         if trigger == ".", reading.isAbbreviation || correction?.kind == .completion { return }
+        if isDomainEnding(typed) { return }
+        // "mail.google." goes on with "com".
+        if trigger == ".", !stopIsImpossible { doubtfulStop = nil }
         if let correction, reading.literal == typed, correction.text != typed,
            let (old, new) = replacement(of: typed, by: trigger == "." && correction.text.hasSuffix(".") ? String(correction.text.dropLast()) : correction.text) {
             if isStuck { return }
@@ -562,6 +602,10 @@ public final class TextSession {
             lastCommit = .correction(typed: old, corrected: new, trigger: trigger)
             guess = contexts(of: correction.text)
             canUnlearnTaps = learnTaps(typed: old, meant: correction.text)
+        } else if reading.isKnown, reading.literal == typed, stopWasSpace(before: typed, becoming: typed), !isStuck {
+            replace("." + typed, with: " " + typed)
+            lastCommit = .correction(typed: "." + typed, corrected: " " + typed, trigger: trigger)
+            guess = contexts(of: typed)
         } else {
             learn(typed)
             learnTaps(typed: typed, meant: typed)
@@ -570,7 +614,7 @@ public final class TextSession {
 
     /// What a separator would make of the word being typed.
     var correction: Candidate? {
-        guard correctsWords, let correction = engine?.reading.correction else { return nil }
+        guard correctsWords, !isDomainEnding(word), let correction = engine?.reading.correction else { return nil }
         return takenBack.contains(replacement(of: word, by: correction.text)?.old ?? word) ? nil : correction
     }
 
@@ -586,7 +630,7 @@ public final class TextSession {
             return (previous + " " + typed, text)
         case .continued:
             return before.hasSuffix(Self.fullStop + typed) ? (Self.fullStop + typed, " " + text) : nil
-        default: return (typed, text)
+        default: return stopWasSpace(before: typed, becoming: text) ? ("." + typed, " " + text) : (typed, text)
         }
     }
     /// What the second of two spaces makes of the first.
@@ -670,7 +714,9 @@ public final class TextSession {
     /// Keeps the engine on the word before the cursor, incrementally where it can.
     private func follow(_ composing: String, _ tap: Tap?) {
         guard traits.allowsSuggestions else { word = composing; taps.removeAll(); wordContext = nil; return }
-        let context = context(before: before.dropLast(composing.count))
+        let context = followsDoubtfulStop(composing)
+            ? context(before: before.dropLast(composing.count + 1) + " ")
+            : context(before: before.dropLast(composing.count))
         defer { word = composing; wordContext = context }
         if context == wordContext {
             if composing == word { return }
